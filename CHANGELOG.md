@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 (08.12.2026)
+
+- Neu: Sprachbefehle. Nach dem Aktivierungswort nimmt ESPHomeHub die Aufnahme über die verschlüsselte Verbindung an, erkennt das Sprechende (Pegel, 0,8 s Stille, höchstens 15 s), lässt einen Whisper-Dienst (Wyoming) Text daraus machen und gibt ihn an ein auswählbares Skript (`$_IPS['TEXT']`). Die Ausgabe des Skripts wird über Piper als Antwort gesprochen. Neue Variable „Erkannter Text“.
+- Das Gerät bekommt den Ablauf wie von Home Assistant gemeldet (Start, Zuhören, Sprechende, Text, Antwort, Ende), damit LEDs und Töne passen.
+- Geprüft byte-genau gegen aioesphomeapi und Wyoming, Spracherkennung live gegen Whisper mit von Piper gesprochenen Sätzen; an einem echten Gerät noch nicht.
+
 ## 0.7.0 (08.12.2026)
 
 - Neu: Sprachassistent (Panel „🗣️ Sprachassistent“, nur bei Geräten mit Sprachassistent). Schalter „Sprachassistent dieses Geräts nutzen“, Standard aus, weil das Gerät ihn nur für ein Programm bedient (oft Home Assistant).

@@ -37,6 +37,9 @@ trait ESPHomeHubFormular
         '0.5.0' => [
             '• 🌐 New: English user interface — ESPHomeHub follows the language of Symcon.',
         ],
+        '0.8.0' => [
+            '• 🎙️ New: voice commands – after the wake word the device records, Whisper (Wyoming) recognizes the text, your script decides and answers; the text is also stored in a variable.',
+        ],
         '0.7.0' => [
             '• 🗣️ New: voice assistant – wake word as a variable and announcements via Piper (ESPH_Durchsage), when the device has a voice assistant and no other program uses it.',
         ],

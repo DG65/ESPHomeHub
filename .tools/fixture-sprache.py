@@ -25,6 +25,26 @@ f = {
     "geraeteinfo": h(p.DeviceInfoResponse(name="sprache", mac_address="AA:BB:CC:00:00:09", esphome_version="2026.10.1", voice_assistant_feature_flags=1 | 2 | 4 | 16)),
     "geraeteinfo_flags": 1 | 2 | 4 | 16,
 }
+# Sprachbefehle (0.8.0)
+E = p.VoiceAssistantEventResponse
+D = p.VoiceAssistantEventData
+f["abo_audio"] = h(p.SubscribeVoiceAssistantRequest(subscribe=True, flags=p.VOICE_ASSISTANT_SUBSCRIBE_API_AUDIO))
+f["antwort_angenommen"] = h(p.VoiceAssistantResponse(port=0, error=False))
+f["e_start"] = h(E(event_type=p.VOICE_ASSISTANT_RUN_START))
+f["e_stt_start"] = h(E(event_type=p.VOICE_ASSISTANT_STT_START))
+f["e_sprechende"] = h(E(event_type=p.VOICE_ASSISTANT_STT_VAD_END))
+f["e_stt_ende"] = h(E(event_type=p.VOICE_ASSISTANT_STT_END, data=[D(name="text", value="Schalte das Licht an")]))
+f["e_absicht_start"] = h(E(event_type=p.VOICE_ASSISTANT_INTENT_START))
+f["e_absicht_ende"] = h(E(event_type=p.VOICE_ASSISTANT_INTENT_END, data=[D(name="conversation_id", value=""), D(name="continue_conversation", value="0"), D(name="speech", value="Licht ist an")]))
+f["e_tts_start"] = h(E(event_type=p.VOICE_ASSISTANT_TTS_START, data=[D(name="text", value="Licht ist an")]))
+f["e_ende"] = h(E(event_type=p.VOICE_ASSISTANT_RUN_END))
+f["e_fehler_still"] = h(E(event_type=p.VOICE_ASSISTANT_ERROR, data=[D(name="code", value="stt-no-text-recognized"), D(name="message", value="No speech detected")]))
+f["audio"] = h(p.VoiceAssistantAudio(data=bytes(range(64)), end=False))
+from wyoming.asr import Transcript
+b = io.BytesIO()
+write_event(Transcript(text="Schalte das Licht an").event(), b)
+f["whisper_antwort"] = b.getvalue().hex()
+
 # Piper-Antwort: audio-start, zwei Stücke, audio-stop
 pcm1, pcm2 = bytes(range(0, 200)), bytes(range(200, 256)) + bytes(144)
 b = io.BytesIO()

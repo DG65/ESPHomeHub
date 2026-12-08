@@ -23,6 +23,8 @@ final class ESPHomeHubSprache
     public const ABO = 89;                 // SubscribeVoiceAssistantRequest
     public const ANFRAGE = 90;             // VoiceAssistantRequest (Gerät → Client)
     public const ANTWORT = 91;             // VoiceAssistantResponse
+    public const EREIGNIS = 92;            // VoiceAssistantEventResponse (Client → Gerät)
+    public const AUDIO = 106;              // VoiceAssistantAudio
     public const DURCHSAGE = 119;          // VoiceAssistantAnnounceRequest
     public const DURCHSAGE_FERTIG = 120;   // VoiceAssistantAnnounceFinished
     public const KONFIG_ANFRAGE = 121;     // VoiceAssistantConfigurationRequest
@@ -35,14 +37,135 @@ final class ESPHomeHubSprache
     public const KANN_API_AUDIO = 4;
     public const KANN_DURCHSAGE = 16;
 
+    // VoiceAssistantEvent
+    public const E_FEHLER = 0;
+    public const E_START = 1;
+    public const E_ENDE = 2;
+    public const E_STT_START = 3;
+    public const E_STT_ENDE = 4;
+    public const E_ABSICHT_START = 5;
+    public const E_ABSICHT_ENDE = 6;
+    public const E_TTS_START = 7;
+    public const E_TTS_ENDE = 8;
+    public const E_SPRECHENDE = 12;        // STT_VAD_END: Gerät schließt das Mikrofon
+
+    public const RATE = 16000;             // Aufnahme des Geräts: 16 kHz, 16 Bit, mono
+
     /** Prüfstand-Einstieg: fn(string $host, int $port, string $anfrage, float $frist): string ersetzt die TCP-Verbindung. */
     public static $verbindung = null;
 
     // ------------------------------------------------------------------ ESPHome-Nachrichten
 
-    public static function abo(bool $an): string
+    /** $audio: Aufnahme über die API statt UDP (VOICE_ASSISTANT_SUBSCRIBE_API_AUDIO). */
+    public static function abo(bool $an, bool $audio = false): string
     {
-        return ESPHomeHubProtokoll::feldBool(1, $an);
+        return ESPHomeHubProtokoll::feldBool(1, $an) . ($an && $audio ? ESPHomeHubProtokoll::feldZahl(2, 1) : '');
+    }
+
+    /** Anfrage annehmen: Port 0 = Aufnahme über die API. */
+    public static function antwortAngenommen(): string
+    {
+        return '';
+    }
+
+    /** VoiceAssistantEventResponse: Typ und Daten (name => value). */
+    public static function ereignis(int $typ, array $daten = []): string
+    {
+        $out = ESPHomeHubProtokoll::feldZahl(1, $typ);
+        foreach ($daten as $name => $wert) {
+            $eintrag = ESPHomeHubProtokoll::feldText(1, (string)$name) . ESPHomeHubProtokoll::feldText(2, (string)$wert);
+            $out .= ESPHomeHubProtokoll::varint((2 << 3) | 2) . ESPHomeHubProtokoll::varint(strlen($eintrag)) . $eintrag;
+        }
+        return $out;
+    }
+
+    /** VoiceAssistantAudio: PCM (Kanal 1, aufbereitet) und Ende-Kennung. @return array{pcm: string, ende: bool} */
+    public static function audio(string $daten): array
+    {
+        $m = ESPHomeHubProtokoll::zerlegen($daten);
+        return ['pcm' => ESPHomeHubProtokoll::text($m, 1), 'ende' => ESPHomeHubProtokoll::bool($m, 2)];
+    }
+
+    // ------------------------------------------------------------------ Sprechende erkennen
+
+    /**
+     * Pegel-Erkennung in 30-ms-Schritten. Grundrauschen = leisester bisher gemessener Schritt (höchstens 1000), damit sofortiges
+     * Losreden nach dem Aktivierungswort die Schwelle nicht hochzieht; Sprache ist mindestens dreimal so laut (mindestens 500).
+     * Ende: nach Sprache 800 ms Stille. Abbruch: 8 s keine Sprache, höchstens 15 s Aufnahme.
+     * @return array{0: array, 1: string} [Zustand, 'weiter' | 'ende' | 'stille' | 'zulang']
+     */
+    public static function sprechende(array $z, string $pcm): array
+    {
+        $z += ['rest' => '', 'ms' => 0, 'rausch' => 1000.0, 'laut' => 0, 'leise' => 0, 'sprache' => false];
+        $daten = (string)hex2bin((string)$z['rest']) . $pcm;   // Rest als Hex: der Zustand muss JSON-tauglich bleiben
+        $schritt = (int)(self::RATE * 0.03) * 2;
+        $ergebnis = 'weiter';
+        $p = 0;
+        for (; $p + $schritt <= strlen($daten); $p += $schritt) {
+            $werte = unpack('v*', substr($daten, $p, $schritt));
+            $summe = 0.0;
+            foreach ($werte as $w) {
+                $w = $w >= 0x8000 ? $w - 0x10000 : $w;
+                $summe += $w * $w;
+            }
+            $pegel = sqrt($summe / count($werte));
+            $z['ms'] += 30;
+            $z['rausch'] = min($z['rausch'], $pegel);
+            if ($z['ms'] <= 150) {
+                continue;   // Einschwingen nach dem Aktivierungswort
+            }
+            $schwelle = max(3 * $z['rausch'], 500.0);
+            if ($pegel > $schwelle) {
+                $z['laut']++;
+                $z['leise'] = 0;
+                if ($z['laut'] >= 3) {
+                    $z['sprache'] = true;
+                }
+            } else {
+                $z['laut'] = 0;
+                $z['leise']++;
+            }
+            if ($z['sprache'] && $z['leise'] * 30 >= 800) {
+                $ergebnis = 'ende';
+            } elseif (!$z['sprache'] && $z['ms'] >= 8000) {
+                $ergebnis = 'stille';
+            } elseif ($z['ms'] >= 15000) {
+                $ergebnis = 'zulang';
+            }
+            if ($ergebnis !== 'weiter') {
+                $p += $schritt;
+                break;
+            }
+        }
+        $z['rest'] = bin2hex((string)substr($daten, $p));
+        return [$z, $ergebnis];
+    }
+
+    /**
+     * Aufnahme (16 kHz, 16 Bit, mono) über einen Wyoming-Spracherkennungsdienst (Whisper) in Text wandeln.
+     * @throws RuntimeException mit nutzerlesbarem Text
+     */
+    public static function transkribieren(string $adresse, string $pcm, string $sprache = '', float $frist = 30.0): string
+    {
+        [$host, $port] = self::adresse($adresse, 10300);
+        $format = ['rate' => self::RATE, 'width' => 2, 'channels' => 1];
+        $anfrage = self::wyomingEreignis('transcribe', $sprache !== '' ? ['language' => $sprache] : []) . self::wyomingEreignis('audio-start', $format);
+        foreach (str_split($pcm, 32000) as $stueck) {
+            if ($stueck !== '') {
+                $anfrage .= self::wyomingEreignis('audio-chunk', $format, $stueck);
+            }
+        }
+        $anfrage .= self::wyomingEreignis('audio-stop');
+        $antwort = self::austausch($host, $port, $anfrage, $frist, ['transcript', 'error'], 'Whisper');
+        foreach (self::wyomingLesen($antwort) as $e) {
+            if ($e['typ'] === 'transcript') {
+                return trim((string)($e['daten']['text'] ?? ''));
+            }
+            if ($e['typ'] === 'error') {
+                throw new RuntimeException(ESPHomeHubText::t('Whisper reports: %s', (string)($e['daten']['text'] ?? '?')));
+            }
+        }
+        throw new RuntimeException(ESPHomeHubText::t('Whisper did not return any text.'));
     }
 
     /** @return array{woerter: array<string,string>, aktiv: string[], max: int} Wörter: id => Anzeigename */
@@ -144,7 +267,7 @@ final class ESPHomeHubSprache
         if ($stimme !== '') {
             $daten['voice'] = ['name' => $stimme];
         }
-        $antwort = self::austausch($host, $port, self::wyomingEreignis('synthesize', $daten), $frist);
+        $antwort = self::austausch($host, $port, self::wyomingEreignis('synthesize', $daten), $frist, ['audio-stop', 'error'], 'Piper');
         $puffer = $antwort;
         $format = null;
         $pcm = '';
@@ -188,8 +311,8 @@ final class ESPHomeHubSprache
         return [$adresse, $standard];
     }
 
-    /** Anfrage senden und alles bis „audio-stop" (oder Verbindungsende) lesen. */
-    private static function austausch(string $host, int $port, string $anfrage, float $frist): string
+    /** Anfrage senden und lesen, bis eines der Ende-Ereignisse kommt (oder die Verbindung endet). */
+    private static function austausch(string $host, int $port, string $anfrage, float $frist, array $endeTypen, string $dienst): string
     {
         if (self::$verbindung !== null) {
             return (string)(self::$verbindung)($host, $port, $anfrage, $frist);
@@ -197,7 +320,7 @@ final class ESPHomeHubSprache
         $ziel = (str_contains($host, ':') ? '[' . $host . ']' : $host) . ':' . $port;
         $s = @stream_socket_client('tcp://' . $ziel, $nr, $text, min(5.0, $frist));
         if ($s === false) {
-            throw new RuntimeException(ESPHomeHubText::t('Piper at %s is not reachable (%s).', $ziel, $text));
+            throw new RuntimeException(ESPHomeHubText::t('%s at %s is not reachable (%s).', $dienst, $ziel, $text));
         }
         try {
             stream_set_timeout($s, (int)ceil($frist));
@@ -213,13 +336,13 @@ final class ESPHomeHubSprache
                 $antwort .= $stueck;
                 $rest .= $stueck;
                 foreach (self::wyomingLesen($rest) as $e) {
-                    if ($e['typ'] === 'audio-stop' || $e['typ'] === 'error') {
+                    if (in_array($e['typ'], $endeTypen, true)) {
                         return $antwort;
                     }
                 }
             }
             if (microtime(true) >= $ende) {
-                throw new RuntimeException(ESPHomeHubText::t('Piper did not answer in time.'));
+                throw new RuntimeException(ESPHomeHubText::t('%s did not answer in time.', $dienst));
             }
             return $antwort;
         } finally {

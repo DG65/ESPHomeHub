@@ -69,6 +69,10 @@ class ESPHomeHubGeraet extends IPSModule
         $this->RegisterPropertyString('PiperAdresse', '');
         $this->RegisterPropertyString('PiperStimme', '');
         $this->RegisterPropertyString('SymconAdresse', '');
+        // Sprachbefehle (0.8.0): Whisper (Wyoming) macht Text daraus, ein Skript des Nutzers wertet ihn aus.
+        $this->RegisterPropertyString('WhisperAdresse', '');
+        $this->RegisterPropertyString('Sprachcode', 'de');
+        $this->RegisterPropertyInteger('BefehlSkript', 0);
 
         $this->RegisterAttributeString('Geraet', '{}');
         $this->RegisterAttributeString('Verbindung', '{}');
@@ -83,6 +87,7 @@ class ESPHomeHubGeraet extends IPSModule
 
         $this->RequireParent(self::CLIENT_SOCKET);
         $this->RegisterTimer('Wache', 0, 'ESPH_Wache($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('Sprache', 0, 'ESPH_SpracheVerarbeiten($_IPS[\'TARGET\']);');
     }
 
     public function Destroy()
@@ -115,6 +120,9 @@ class ESPHomeHubGeraet extends IPSModule
         $this->WriteAttributeBoolean('Gesperrt', false);
         $this->elternBeobachten();
         $this->sprachWebhook();
+        if ($this->ReadPropertyBoolean('Sprachassistent') && trim($this->ReadPropertyString('WhisperAdresse')) !== '') {
+            $this->MaintainVariable('ErkannterText', ESPHomeHubText::t('Recognized text'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION], 3, true);
+        }
 
         $schluessel = trim($this->ReadPropertyString('Schluessel'));
         // Den Socket nur neu aufbauen, wenn sich Adresse, Port oder Schlüssel geändert haben. ApplyChanges
@@ -574,12 +582,10 @@ class ESPHomeHubGeraet extends IPSModule
                 $this->sprachKonfiguration(ESPHomeHubSprache::konfiguration($daten));
                 return;
             case ESPHomeHubSprache::ANFRAGE:
-                $a = ESPHomeHubSprache::anfrage($daten);
-                $this->SendDebug('Sprache', ($a['start'] ? 'Aktivierungswort erkannt' : 'Ende') . ($a['wort'] !== '' ? ' (' . $a['wort'] . ')' : '')
-                    . ' — Sprachbefehle bedient ESPHomeHub noch nicht, abgelehnt', 0);
-                if ($a['start']) {
-                    $this->nachrichtSenden(ESPHomeHubSprache::ANTWORT, ESPHomeHubSprache::antwortAbgelehnt());
-                }
+                $this->sprachAnfrage(ESPHomeHubSprache::anfrage($daten));
+                return;
+            case ESPHomeHubSprache::AUDIO:
+                $this->sprachAudio(ESPHomeHubSprache::audio($daten)['pcm']);
                 return;
             case ESPHomeHubSprache::DURCHSAGE_FERTIG:
                 $this->SendDebug('Durchsage', ESPHomeHubSprache::durchsageFertig($daten) ? 'abgespielt' : 'nicht abgespielt', 0);
@@ -953,7 +959,8 @@ class ESPHomeHubGeraet extends IPSModule
             return;
         }
         if ($this->ReadPropertyBoolean('Sprachassistent')) {
-            if ($this->nachrichtSenden(ESPHomeHubSprache::ABO, ESPHomeHubSprache::abo(true))) {
+            $audio = ($this->sprachFlags() & ESPHomeHubSprache::KANN_API_AUDIO) !== 0;
+            if ($this->nachrichtSenden(ESPHomeHubSprache::ABO, ESPHomeHubSprache::abo(true, $audio))) {
                 $this->sprachMerken(['abo' => true]);
                 $this->nachrichtSenden(ESPHomeHubSprache::KONFIG_ANFRAGE, '');
             }
@@ -990,6 +997,151 @@ class ESPHomeHubGeraet extends IPSModule
         }
         // Das Gerät bestätigt nicht von selbst: Konfiguration neu holen, die Variable folgt der Antwort.
         $this->nachrichtSenden(ESPHomeHubSprache::KONFIG_ANFRAGE, '');
+    }
+
+    /** Timer: aufgenommenen Sprachbefehl erkennen, an das Skript geben und die Antwort zurückschicken. */
+    public function SpracheVerarbeiten(): void
+    {
+        $this->SetTimerInterval('Sprache', 0);
+        $pcm = $this->aufnahmeHolen();
+        $sende = fn (int $typ, array $d = []) => $this->nachrichtSenden(ESPHomeHubSprache::EREIGNIS, ESPHomeHubSprache::ereignis($typ, $d));
+        if ($pcm === '') {
+            return;
+        }
+        $t0 = microtime(true);
+        try {
+            $text = ESPHomeHubSprache::transkribieren($this->ReadPropertyString('WhisperAdresse'), $pcm, trim($this->ReadPropertyString('Sprachcode')));
+        } catch (RuntimeException $ex) {
+            $this->LogMessage(ESPHomeHubText::t('Voice command not recognized: %s', $ex->getMessage()), KL_WARNING);
+            $sende(ESPHomeHubSprache::E_FEHLER, ['code' => 'stt-stream-failed', 'message' => $ex->getMessage()]);
+            $sende(ESPHomeHubSprache::E_ENDE);
+            return;
+        }
+        $dauer = round(microtime(true) - $t0, 1);
+        $this->SendDebug('Sprache', 'erkannt in ' . $dauer . ' s: „' . $text . '"', 0);
+        if ($text === '') {
+            $sende(ESPHomeHubSprache::E_FEHLER, ['code' => 'stt-no-text-recognized', 'message' => 'No text recognized']);
+            $sende(ESPHomeHubSprache::E_ENDE);
+            return;
+        }
+        $sende(ESPHomeHubSprache::E_STT_ENDE, ['text' => $text]);
+        $this->sprachMerken(['letzter' => $text, 'letzterZeit' => time(), 'letzterDauer' => $dauer]);
+        if (@$this->GetIDForIdent('ErkannterText')) {
+            $this->SetValue('ErkannterText', $text);
+        }
+        $sende(ESPHomeHubSprache::E_ABSICHT_START);
+        $antwort = '';
+        $skript = $this->ReadPropertyInteger('BefehlSkript');
+        if ($skript > 0 && @IPS_ScriptExists($skript)) {
+            $antwort = trim((string)IPS_RunScriptWaitEx($skript, ['SENDER' => 'ESPHomeHub', 'INSTANCE' => $this->InstanceID, 'TEXT' => $text, 'VALUE' => $text]));
+        }
+        $sende(ESPHomeHubSprache::E_ABSICHT_ENDE, ['conversation_id' => '', 'continue_conversation' => '0', 'speech' => $antwort]);
+        if ($antwort !== '') {
+            $sende(ESPHomeHubSprache::E_TTS_START, ['text' => $antwort]);
+            $url = $this->antwortVertonen($antwort);
+            if ($url !== '') {
+                $sende(ESPHomeHubSprache::E_TTS_ENDE, ['url' => $url]);
+            }
+        }
+        $sende(ESPHomeHubSprache::E_ENDE);
+    }
+
+    /** Gerät hat das Aktivierungswort gehört (oder bricht ab). */
+    private function sprachAnfrage(array $a): void
+    {
+        $sende = fn (int $typ, array $d = []) => $this->nachrichtSenden(ESPHomeHubSprache::EREIGNIS, ESPHomeHubSprache::ereignis($typ, $d));
+        if (!$a['start']) {
+            $this->SendDebug('Sprache', 'Gerät beendet die Aufnahme', 0);
+            $this->SetBuffer('SprachZustand', '');
+            return;
+        }
+        $grund = '';
+        if (!$this->ReadPropertyBoolean('Sprachassistent') || trim($this->ReadPropertyString('WhisperAdresse')) === '') {
+            $grund = 'whisper';
+        } elseif (($this->sprachFlags() & ESPHomeHubSprache::KANN_API_AUDIO) === 0) {
+            $grund = 'audio';
+        }
+        if ($grund !== '') {
+            $this->SendDebug('Sprache', 'Aktivierungswort' . ($a['wort'] !== '' ? ' (' . $a['wort'] . ')' : '') . ' abgelehnt: ' . ($grund === 'whisper' ? 'kein Whisper-Dienst eingetragen' : 'Gerät kann keine Aufnahme über die API senden'), 0);
+            $this->nachrichtSenden(ESPHomeHubSprache::ANTWORT, ESPHomeHubSprache::antwortAbgelehnt());
+            return;
+        }
+        $this->aufnahmeHolen();   // Reste einer abgebrochenen Aufnahme verwerfen
+        $this->SetBuffer('SprachZustand', (string)json_encode(['aktiv' => true, 'vad' => [], 'teile' => 0]));
+        $this->SendDebug('Sprache', 'Aktivierungswort' . ($a['wort'] !== '' ? ' (' . $a['wort'] . ')' : '') . ' — höre zu', 0);
+        $this->nachrichtSenden(ESPHomeHubSprache::ANTWORT, ESPHomeHubSprache::antwortAngenommen());
+        $sende(ESPHomeHubSprache::E_START);
+        $sende(ESPHomeHubSprache::E_STT_START);
+    }
+
+    /** Ein Stück Aufnahme: sammeln (in Teilen zu höchstens 64 KB) und auf das Sprechende achten. */
+    private function sprachAudio(string $pcm): void
+    {
+        $z = json_decode($this->GetBuffer('SprachZustand'), true);
+        if (!is_array($z) || !($z['aktiv'] ?? false) || $pcm === '') {
+            return;
+        }
+        $nr = (int)$z['teile'];
+        $teil = $this->GetBuffer('SprachTeil' . $nr);
+        if (strlen($teil) >= 131072) {
+            $nr++;
+            $teil = '';
+        }
+        $this->SetBuffer('SprachTeil' . $nr, $teil . bin2hex($pcm));
+        $z['teile'] = $nr;
+        [$z['vad'], $ergebnis] = ESPHomeHubSprache::sprechende((array)$z['vad'], $pcm);
+        if ($ergebnis !== 'weiter') {
+            $z['aktiv'] = false;
+        }
+        $this->SetBuffer('SprachZustand', (string)json_encode($z, JSON_THROW_ON_ERROR));
+        if ($ergebnis === 'weiter') {
+            return;
+        }
+        $sende = fn (int $typ, array $d = []) => $this->nachrichtSenden(ESPHomeHubSprache::EREIGNIS, ESPHomeHubSprache::ereignis($typ, $d));
+        $sende(ESPHomeHubSprache::E_SPRECHENDE);
+        if ($ergebnis === 'stille') {
+            $this->SendDebug('Sprache', 'keine Sprache gehört', 0);
+            $this->aufnahmeHolen();
+            $sende(ESPHomeHubSprache::E_FEHLER, ['code' => 'stt-no-text-recognized', 'message' => 'No speech detected']);
+            $sende(ESPHomeHubSprache::E_ENDE);
+            return;
+        }
+        $this->SendDebug('Sprache', 'Sprechende (' . $ergebnis . ', ' . ($z['vad']['ms'] ?? 0) . ' ms)', 0);
+        // Erkennen dauert ein paar Sekunden: im Timer, damit der Empfang nicht steht.
+        $this->SetTimerInterval('Sprache', 1);
+    }
+
+    /** Gesammelte Aufnahme als PCM holen und die Puffer leeren. */
+    private function aufnahmeHolen(): string
+    {
+        $z = json_decode($this->GetBuffer('SprachZustand'), true);
+        $teile = is_array($z) ? (int)($z['teile'] ?? 0) : 0;
+        $hex = '';
+        for ($i = 0; $i <= $teile; $i++) {
+            $hex .= $this->GetBuffer('SprachTeil' . $i);
+            $this->SetBuffer('SprachTeil' . $i, '');
+        }
+        $this->SetBuffer('SprachZustand', '');
+        return (string)hex2bin($hex);
+    }
+
+    /** Antwort über Piper sprechen lassen; URL für das Gerät oder '' (kein Piper, kein Lautsprecher, Fehler). */
+    private function antwortVertonen(string $text): string
+    {
+        if (trim($this->ReadPropertyString('PiperAdresse')) === ''
+            || ($this->sprachFlags() & (ESPHomeHubSprache::KANN_LAUTSPRECHER | ESPHomeHubSprache::KANN_DURCHSAGE)) === 0) {
+            return '';
+        }
+        try {
+            $a = ESPHomeHubSprache::sprechen($this->ReadPropertyString('PiperAdresse'), $text, trim($this->ReadPropertyString('PiperStimme')));
+        } catch (RuntimeException $ex) {
+            $this->SendDebug('Sprache', 'Antwort nicht gesprochen: ' . $ex->getMessage(), 0);
+            return '';
+        }
+        $nr = (int)$this->GetBuffer('DurchsageNr') + 1;
+        $this->SetBuffer('DurchsageNr', (string)$nr);
+        $this->SetBuffer('DurchsageWav', base64_encode(ESPHomeHubSprache::wav($a['pcm'], $a['rate'], $a['breite'], $a['kanaele'])));
+        return $this->durchsageUrl($nr);
     }
 
     /** Adresse, unter der das Gerät Symcon erreicht (für die Durchsage-URL). */
@@ -1119,6 +1271,9 @@ class ESPHomeHubGeraet extends IPSModule
             $zustand = 'ℹ️ Waiting for the device …';
         }
         $auto = $this->symconAdresse();
+        $letzter = isset($stand['letzter'])
+            ? ESPHomeHubText::t('Last recognized (%s, in %s s): "%s"', date('d.m. H:i', (int)$stand['letzterZeit']), $stand['letzterDauer'] ?? '?', $stand['letzter'])
+            : ESPHomeHubText::t('No voice command recognized yet.');
         return [
             'type' => 'ExpansionPanel', 'expanded' => false, 'caption' => '🗣️  Voice assistant',
             'items' => [
@@ -1129,7 +1284,13 @@ class ESPHomeHubGeraet extends IPSModule
                 ['type' => 'ValidationTextBox', 'name' => 'PiperStimme', 'caption' => 'Voice (empty = default of the Piper service, e.g. de_DE-thorsten-medium)'],
                 ['type' => 'ValidationTextBox', 'name' => 'SymconAdresse', 'caption' => ESPHomeHubText::t('Address of Symcon as seen by the device (empty = automatic: %s)', $auto === '' ? '?' : $auto)],
                 ['type' => 'Button', 'caption' => '🔊 Test announcement', 'onClick' => 'echo ESPH_Durchsage($id, ' . var_export(ESPHomeHubText::t('This is a test announcement from Symcon.'), true) . ');'],
-                ['type' => 'Label', 'caption' => 'Announcements from scripts: ESPH_Durchsage($id, \'Text\'). Voice commands are not supported yet: when the wake word is spoken, ESPHomeHub declines and the device signals an error.'],
+                ['type' => 'Label', 'caption' => 'Announcements from scripts: ESPH_Durchsage($id, \'Text\').'],
+                ['type' => 'Label', 'caption' => '🎙️ Voice commands: after the wake word the device records, Whisper turns it into text, and your script decides what happens.'],
+                ['type' => 'ValidationTextBox', 'name' => 'WhisperAdresse', 'caption' => 'Whisper service (Wyoming) for voice commands, e.g. 192.168.1.10:10300 (empty = no voice commands)'],
+                ['type' => 'ValidationTextBox', 'name' => 'Sprachcode', 'caption' => 'Language of the voice commands (e.g. de, en; empty = default of the Whisper service)'],
+                ['type' => 'SelectScript', 'name' => 'BefehlSkript', 'caption' => 'Script for voice commands'],
+                ['type' => 'Label', 'caption' => 'The script receives the recognized text in $_IPS[\'TEXT\']; whatever it outputs with echo is spoken as the answer (with Piper and a device that can play audio). The text is also stored in the variable "Recognized text".'],
+                ['type' => 'Label', 'caption' => $letzter],
             ],
         ];
     }

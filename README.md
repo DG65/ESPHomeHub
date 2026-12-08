@@ -1,7 +1,7 @@
 # ESPHomeHub
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Modul Version](https://img.shields.io/badge/Modul-0.7.0-informational)
+![Modul Version](https://img.shields.io/badge/Modul-0.8.0-informational)
 ![Symcon Version](https://img.shields.io/badge/Symcon-9.0%2B-informational)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange)
 [![Check Style](https://github.com/DG65/ESPHomeHub/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/ESPHomeHub/actions/workflows/check-style.yml)
@@ -19,7 +19,7 @@ ein Licht oder einen Bluetooth-Proxy. Bisher ging das in Symcon nur über MQTT a
 ESPHomeHub spricht das Gerät so an wie Home Assistant: eine TCP-Verbindung je Gerät, das Gerät
 beschreibt sich selbst, Änderungen kommen sofort.
 
-**Stand 0.7.0:** Konfigurator mit Gerätesuche, Verbindung mit Verschlüsselung, Lebenszeichen,
+**Stand 0.8.0:** Konfigurator mit Gerätesuche, Verbindung mit Verschlüsselung, Lebenszeichen,
 Wiederverbinden, Geräteinfo und alle gängigen Entitäten als Variablen. Die Oberfläche folgt der
 Sprache von Symcon (Deutsch oder Englisch). Der Bluetooth-Proxy wird ein eigenes Modul.
 
@@ -132,7 +132,7 @@ ESPHC_GetDevices($id);     // Konfigurator: gefundene Geräte als JSON
 ESPH_Neuverbinden($id);
 ```
 
-## Sprachassistent (Aktivierungswort, Durchsagen)
+## Sprachassistent (Aktivierungswort, Durchsagen, Sprachbefehle)
 
 Für Geräte mit ESPHome-Sprachassistent (z. B. ReSpeaker, Voice PE) erscheint im ESPHome-Gerät das
 Panel „🗣️ Sprachassistent“. Wichtig: Ein Gerät bedient seinen Sprachassistenten nur für **ein**
@@ -149,8 +149,27 @@ Programm. Läuft Home Assistant parallel und nutzt ihn, den Schalter aus lassen.
 ESPH_Durchsage($id, 'Die Waschmaschine ist fertig');   // gibt eine Rückmeldung als Text zurück
 ```
 
-Sprachbefehle (Aufnahme, Spracherkennung, Antwort) gehen noch nicht. Sagt man das Aktivierungswort,
-lehnt ESPHomeHub ab und das Gerät zeigt einen Fehler.
+**Sprachbefehle**: Ist zusätzlich ein [Whisper](https://github.com/rhasspy/wyoming-faster-whisper)-Dienst
+(Wyoming, Port 10300) eingetragen, nimmt ESPHomeHub nach dem Aktivierungswort die Aufnahme an,
+erkennt das Sprechende, lässt Whisper Text daraus machen und gibt ihn an ein Skript, das man im Panel
+auswählt. Der Text steht außerdem in der Variable **Erkannter Text** (für Ereignisse). Was das Skript mit
+`echo` ausgibt, wird über Piper als Antwort gesprochen, wenn das Gerät Ton ausgeben kann.
+
+```php
+<?php
+// Skript für Sprachbefehle: $_IPS['TEXT'] ist der erkannte Text
+$text = mb_strtolower($_IPS['TEXT']);
+if (str_contains($text, 'licht') && str_contains($text, ' an')) {
+    RequestAction(12345, true);        // ID der Licht-Variable
+    echo 'Licht ist an';
+}
+```
+
+Ohne Whisper-Dienst lehnt ESPHomeHub das Aktivierungswort ab, und das Gerät zeigt einen Fehler.
+
+Zur Modellwahl bei Whisper: Das kleinste Modell `tiny-int8` ist schnell, verhört sich auf Deutsch aber
+oft („Wohnzmer“ statt „Wohnzimmer“). Für Sprachbefehle eher `base-int8` oder `small-int8` nehmen; auf
+einem kleinen Server dauert das Erkennen dann einige Sekunden.
 
 ## Formular: Aufbau
 

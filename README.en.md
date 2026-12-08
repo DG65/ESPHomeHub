@@ -1,7 +1,7 @@
 # ESPHomeHub
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHP%20module-blue)
-![Module version](https://img.shields.io/badge/Module-0.7.0-informational)
+![Module version](https://img.shields.io/badge/Module-0.8.0-informational)
 ![Symcon version](https://img.shields.io/badge/Symcon-9.0%2B-informational)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange)
 [![PayPal](https://img.shields.io/badge/PayPal-Donate-blue?logo=paypal)](https://paypal.me/DietmarGureth)
@@ -18,7 +18,7 @@ Bluetooth proxy. In Symcon this used to require MQTT as a detour. ESPHomeHub tal
 the same way Home Assistant does: one TCP connection per device, the device describes itself,
 changes arrive immediately.
 
-**Status 0.7.0:** configurator with device discovery, encrypted connection, keep-alive,
+**Status 0.8.0:** configurator with device discovery, encrypted connection, keep-alive,
 reconnect, device info and all common entities as variables. The user interface follows the
 language of Symcon (English or German). The Bluetooth proxy will be a separate module.
 
@@ -133,7 +133,7 @@ ESPH_Neuverbinden($id);    // reconnect
 
 Function names, idents and JSON keys are German and stay the same in every language.
 
-## Voice assistant (wake word, announcements)
+## Voice assistant (wake word, announcements, voice commands)
 
 For devices with an ESPHome voice assistant (e.g. ReSpeaker, Voice PE) the ESPHome device shows the
 panel "🗣️ Voice assistant". Important: a device serves its voice assistant to **one** program only.
@@ -150,8 +150,26 @@ If Home Assistant runs in parallel and uses it, leave the switch off.
 ESPH_Durchsage($id, 'The washing machine is done');   // returns feedback as text
 ```
 
-Voice commands (recording, speech recognition, answer) are not supported yet. When the wake word is
-spoken, ESPHomeHub declines and the device signals an error.
+**Voice commands**: if a [Whisper](https://github.com/rhasspy/wyoming-faster-whisper) service (Wyoming,
+port 10300) is entered as well, ESPHomeHub accepts the recording after the wake word, detects the end
+of speech, lets Whisper turn it into text and passes it to a script selected in the panel. The text is
+also stored in the variable **Recognized text** (ident `ErkannterText`, for events). Whatever the
+script outputs with `echo` is spoken as the answer via Piper if the device can play audio.
+
+```php
+<?php
+// Script for voice commands: $_IPS['TEXT'] is the recognized text
+$text = mb_strtolower($_IPS['TEXT']);
+if (str_contains($text, 'light') && str_contains($text, ' on')) {
+    RequestAction(12345, true);        // ID of the light variable
+    echo 'Light is on';
+}
+```
+
+Without a Whisper service, ESPHomeHub declines the wake word and the device signals an error.
+
+On the Whisper model: the smallest model `tiny-int8` is fast but often mishears German. For voice
+commands prefer `base-int8` or `small-int8`; on a small server recognition then takes a few seconds.
 
 ## Form: layout
 

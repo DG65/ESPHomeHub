@@ -141,6 +141,21 @@
 - Live 08.12.2026: Dietmars vorhandener Piper (Container `piper`, thorsten-high, 192.168.2.7:10200) braucht 5–6 s für
   1,5 s Sprache. Echtes Gerät mit Sprachassistent: keins vorhanden (Host-Plattform hat kein Mikrofon).
 
+## Sprachbefehle (0.8.0, Stufe C)
+
+- Anfrage 90 start → Antwort 91 leer (Port 0 = Aufnahme über die API; Abo mit Flag API_AUDIO, wenn das Gerät Fähigkeit 4
+  meldet) → Ereignisse RUN_START, STT_START. Audio 106 (Feld 1, 16 kHz, 16 Bit, mono) in Puffern `SprachTeil<n>` (hex,
+  ≤ 128 KB je Teil), Sprechende `ESPHomeHubSprache::sprechende()` (Rauschen = leisester Schritt ≤ 1000, Schwelle 3×/≥ 500,
+  Ende 0,8 s Stille, 8 s ohne Sprache = Fehler, höchstens 15 s) → STT_VAD_END (Gerät schließt das Mikrofon) → Timer
+  `Sprache` → `SpracheVerarbeiten()`: Whisper (Wyoming transcribe) → STT_END(text) → Skript `BefehlSkript`
+  (IPS_RunScriptWaitEx, $_IPS TEXT/SENDER/INSTANCE, echo = Antwort) → INTENT_START/END → TTS_START/TTS_END(url via
+  Piper + WebHook) → RUN_END. Fehler: ERROR(code, message) + RUN_END. Ablauf wie HA assist_satellite.py.
+- Falle (Prüfstand 08.12.): der VAD-Zustand enthielt rohe Audiobytes → json_encode scheitert still → Aufnahme brach nach dem
+  ersten Stück ab. Rest jetzt hex, SetBuffer mit JSON_THROW_ON_ERROR.
+- Live 08.12.2026: Piper-Sätze auf 16 kHz → Sprechende 0,6–0,8 s nach Satzende, Whisper `tiny-int8` (Container
+  `whisper-test` auf smarthome, angehalten) 3,4–4,6 s, verhört sich („Wohnzmer", „Bart"). Echtes Gerät: nur Tester
+  (n1ck1355, ReSpeaker XVF3800, Forum 144807). Ob 30 Audio-Nachrichten/s flüssig durch Symcon laufen: ungeprüft.
+
 ## Offen / am echten Gerät prüfen
 
 - Kein echter ESP32/ESP8266 getestet, nur Host-Plattform auf dem Mac.

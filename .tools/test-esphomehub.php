@@ -226,6 +226,8 @@ function IPS_ApplyChanges($id)
     geraet()->MessageSink(0, 20000, IM_CHANGESTATUS, [$s['status'], 0]);
 }
 function IPS_RunScriptText($code) { eval($code); }
+function IPS_ScriptExists($id) { return $id === 777; }
+function IPS_RunScriptWaitEx($id, $parameter) { $GLOBALS['SKRIPT_AUFRUF'] = $parameter; return $GLOBALS['SKRIPT_ANTWORT'] ?? ''; }
 
 function geraet(): ESPHomeHubGeraet { return new ESPHomeHubGeraet(10000); }
 function zustand(): array { return $GLOBALS['Z'][10000]; }
@@ -482,7 +484,7 @@ final class SimGeraet
             $antwort = match ($r[1]) {
                 1 => ESPHomeHubProtokoll::klartextRahmen(2, ESPHomeHubProtokoll::feldZahl(1, 1) . ESPHomeHubProtokoll::feldZahl(2, 19) . ESPHomeHubProtokoll::feldText(4, 'sim')),
                 9 => ESPHomeHubProtokoll::klartextRahmen(10, ESPHomeHubProtokoll::feldText(2, 'sim') . ESPHomeHubProtokoll::feldText(3, 'AA:BB:CC:00:00:01') . ESPHomeHubProtokoll::feldText(4, '2026.10.1') . ESPHomeHubProtokoll::feldText(6, 'esp32dev') . ESPHomeHubProtokoll::feldText(13, 'Simulator Küche')
-                    . (empty($GLOBALS['SIM_SPRACHE']) ? '' : ESPHomeHubProtokoll::feldZahl(17, 1 | 2 | 16))),
+                    . (empty($GLOBALS['SIM_SPRACHE']) ? '' : ESPHomeHubProtokoll::feldZahl(17, 1 | 2 | 4 | 16))),
                 121 => ESPHomeHubProtokoll::klartextRahmen(122, (string)hex2bin($GLOBALS['FS'][$GLOBALS['SIM_KONFIG'] ?? 'konfig_nabu'])),
                 123 => (function () use ($r) { $GLOBALS['SIM_KONFIG'] = str_contains($r[2], 'hey_jarvis') ? 'konfig_jarvis' : 'konfig_nabu'; return ''; })(),
                 119 => ESPHomeHubProtokoll::klartextRahmen(120, (string)hex2bin($GLOBALS['FS']['durchsage_fertig'])),
@@ -788,6 +790,93 @@ $GLOBALS['Z'][10000]['p']['SymconAdresse'] = '';
 ESPHomeHubSprache::$verbindung = fn () => throw new RuntimeException('Piper unter x ist nicht erreichbar (weg).');
 pruefe(str_starts_with(geraet()->Durchsage('Drei'), '⛔ Piper unter'), 'Piper nicht erreichbar: Fehler als Text');
 ESPHomeHubSprache::$verbindung = null;
+// Sprachbefehle (0.8.0): Aktivierungswort → Aufnahme → Sprechende → Whisper → Skript → Antwort
+$pegel = fn (float $sek, int $amplitude) => implode('', array_map(fn ($i) => pack('v', (int)round($amplitude * sin($i / 8)) & 0xFFFF), range(0, (int)(16000 * $sek) - 1)));
+$aufnahme = $pegel(0.4, 60) . $pegel(1.0, 8000) . $pegel(1.2, 60);
+$GLOBALS['Z'][10000]['p']['WhisperAdresse'] = '192.168.2.7';
+$GLOBALS['Z'][10000]['p']['BefehlSkript'] = 777;
+$GLOBALS['SKRIPT_ANTWORT'] = 'Licht ist an';
+$sim->empfangen = [];
+$sim->daten = [];
+geraet()->ApplyChanges();
+pumpen();
+pruefe(isset(zustand()['v']['ErkannterText']) && ($sim->empfangen[0] ?? 0) === 89 && bin2hex($sim->daten[0]) === $fs['abo_audio'], 'mit Whisper: Variable „Erkannter Text", Abo mit Aufnahme über die API wie api_pb2');
+pumpen();
+$sim->empfangen = [];
+$sim->daten = [];
+empfangen(ESPHomeHubProtokoll::klartextRahmen(90, (string)hex2bin($fs['anfrage_start'])));
+$paare = fn () => array_map(fn ($t, $d) => $t . ':' . bin2hex($d), $sim->empfangen, $sim->daten);
+pruefe($paare() === ['91:' . $fs['antwort_angenommen'], '92:' . $fs['e_start'], '92:' . $fs['e_stt_start']], 'Aktivierungswort: angenommen (Aufnahme über die API), RUN_START, STT_START wie api_pb2');
+$sim->empfangen = [];
+$sim->daten = [];
+$gesendet = '';
+$gesendet = '';
+foreach (str_split($aufnahme, 1024) as $stueck) {
+    empfangen(ESPHomeHubProtokoll::klartextRahmen(106, ESPHomeHubProtokoll::feldText(1, $stueck)));
+    if ($sim->empfangen === []) {
+        $gesendet .= $stueck;
+    } elseif (!isset($endeNach)) {
+        $endeNach = strlen($gesendet .= $stueck);
+    }
+}
+pruefe($paare() === ['92:' . $fs['e_sprechende']] && (zustand()['t']['Sprache'] ?? 0) === 1, 'Sprechende nach der Stille erkannt: STT_VAD_END, Verarbeitung im Timer');
+pruefe(isset($endeNach) && $endeNach > 0.4 * 32000 + 32000 && $endeNach < strlen($aufnahme), 'Ende nach Sprache + Stille, Rest der Aufnahme verworfen (' . ($endeNach ?? 0) . ' von ' . strlen($aufnahme) . ' Byte)');
+$wyoming = [];
+ESPHomeHubSprache::$verbindung = function (string $host, int $port, string $bytes) use (&$wyoming, $fs) {
+    $wyoming[$port] = $bytes;
+    return (string)hex2bin($port === 10300 ? $fs['whisper_antwort'] : $fs['piper_antwort']);
+};
+$sim->empfangen = [];
+$sim->daten = [];
+geraet()->SpracheVerarbeiten();
+$p = $paare();
+pruefe(array_slice($p, 0, 5) === ['92:' . $fs['e_stt_ende'], '92:' . $fs['e_absicht_start'], '92:' . $fs['e_absicht_ende'], '92:' . $fs['e_tts_start'], $p[4] ?? ''] && end($p) === '92:' . $fs['e_ende'] && count($p) === 6,
+    'Ablauf STT_END, INTENT_START/END, TTS_START, TTS_END, RUN_END wie api_pb2');
+$tts = ESPHomeHubProtokoll::zerlegen($sim->daten[4] ?? '');
+$daten = ESPHomeHubProtokoll::zerlegen(ESPHomeHubProtokoll::text($tts, 2));
+pruefe(ESPHomeHubProtokoll::zahl($tts, 1) === 8 && ESPHomeHubProtokoll::text($daten, 1) === 'url' && str_contains(ESPHomeHubProtokoll::text($daten, 2), '/hook/esphomehub/10000/durchsage-'), 'TTS_END mit URL der gesprochenen Antwort');
+pruefe((zustand()['t']['Sprache'] ?? 1) === 0 && zustand()['v']['ErkannterText']['wert'] === 'Schalte das Licht an', 'Variable „Erkannter Text" gesetzt, Timer aus');
+pruefe(($GLOBALS['SKRIPT_AUFRUF']['TEXT'] ?? '') === 'Schalte das Licht an' && ($GLOBALS['SKRIPT_AUFRUF']['SENDER'] ?? '') === 'ESPHomeHub' && ($GLOBALS['SKRIPT_AUFRUF']['INSTANCE'] ?? 0) === 10000, 'Skript bekommt TEXT, SENDER, INSTANCE');
+$w = $wyoming[10300] ?? '';
+$wev = ESPHomeHubSprache::wyomingLesen($w);
+pruefe(array_column($wev, 'typ') === array_merge(['transcribe', 'audio-start'], array_fill(0, (int)ceil($endeNach / 32000), 'audio-chunk'), ['audio-stop'])
+    && ($wev[0]['daten']['language'] ?? '') === 'de' && ($wev[1]['daten']['rate'] ?? 0) === 16000, 'Whisper: transcribe (de), audio-start 16 kHz, Stücke, audio-stop');
+pruefe(implode('', array_column(array_filter($wev, fn ($e) => $e['typ'] === 'audio-chunk'), 'nutzlast')) === $gesendet, 'Whisper bekommt genau die Aufnahme bis zum Sprechende');
+// ohne Skript-Antwort: keine Sprachausgabe
+$GLOBALS['SKRIPT_ANTWORT'] = '';
+empfangen(ESPHomeHubProtokoll::klartextRahmen(90, (string)hex2bin($fs['anfrage_start'])));
+foreach (str_split($aufnahme, 1024) as $stueck) {
+    empfangen(ESPHomeHubProtokoll::klartextRahmen(106, ESPHomeHubProtokoll::feldText(1, $stueck)));
+}
+$sim->empfangen = [];
+$sim->daten = [];
+geraet()->SpracheVerarbeiten();
+pruefe(count($sim->empfangen) === 4 && bin2hex(end($sim->daten)) === $fs['e_ende'] && !in_array(7, array_map(fn ($d) => ESPHomeHubProtokoll::zahl(ESPHomeHubProtokoll::zerlegen($d), 1), $sim->daten), true), 'ohne Antwort des Skripts: kein TTS, RUN_END');
+// nur Stille
+$sim->empfangen = [];
+$sim->daten = [];
+empfangen(ESPHomeHubProtokoll::klartextRahmen(90, (string)hex2bin($fs['anfrage_start'])));
+foreach (str_split($pegel(9.0, 60), 1024) as $stueck) {
+    empfangen(ESPHomeHubProtokoll::klartextRahmen(106, ESPHomeHubProtokoll::feldText(1, $stueck)));
+}
+pruefe(array_slice($paare(), 3) === ['92:' . $fs['e_sprechende'], '92:' . $fs['e_fehler_still'], '92:' . $fs['e_ende']] && (zustand()['t']['Sprache'] ?? 1) === 0, 'nur Stille: nach 8 s Fehler „stt-no-text-recognized", RUN_END, kein Whisper');
+[, $lang] = ESPHomeHubSprache::sprechende([], $pegel(16.0, 8000));
+pruefe($lang === 'zulang' && ESPHomeHubSprache::audio((string)hex2bin($fs['audio'])) === ['pcm' => implode('', array_map('chr', range(0, 63))), 'ende' => false], 'Höchstdauer 15 s; VoiceAssistantAudio gelesen');
+ESPHomeHubSprache::$verbindung = function (string $host, int $port) { throw new RuntimeException('Whisper unter x ist nicht erreichbar (weg).'); };
+empfangen(ESPHomeHubProtokoll::klartextRahmen(90, (string)hex2bin($fs['anfrage_start'])));
+foreach (str_split($aufnahme, 1024) as $stueck) {
+    empfangen(ESPHomeHubProtokoll::klartextRahmen(106, ESPHomeHubProtokoll::feldText(1, $stueck)));
+}
+$sim->empfangen = [];
+$sim->daten = [];
+$GLOBALS['LOG'] = [];
+geraet()->SpracheVerarbeiten();
+pruefe(count($sim->empfangen) === 2 && ESPHomeHubProtokoll::zahl(ESPHomeHubProtokoll::zerlegen($sim->daten[0]), 1) === 0 && bin2hex($sim->daten[1]) === $fs['e_ende']
+    && str_contains((string)($GLOBALS['LOG'][0][1] ?? ''), 'Whisper'), 'Whisper weg: Fehler an das Gerät, RUN_END, Meldung im Protokoll');
+ESPHomeHubSprache::$verbindung = null;
+$GLOBALS['Z'][10000]['p']['WhisperAdresse'] = '';
+$GLOBALS['Z'][10000]['p']['BefehlSkript'] = 0;
+
 // Gerät meldet keine Wörter (Assistent belegt durch HA)
 $GLOBALS['SIM_KONFIG'] = 'konfig_leer';
 geraet()->RequestAction('Aktivierungswort', 'hey_jarvis');
