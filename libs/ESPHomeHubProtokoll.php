@@ -315,6 +315,7 @@ final class ESPHomeHubProtokoll
             'anzeigename'   => self::text($m, 13),
             'bereich'       => self::text($m, 16),
             'bluetoothMac'  => self::text($m, 18),
+            'sprache'       => self::zahl($m, 17),   // voice_assistant_feature_flags
         ];
     }
 

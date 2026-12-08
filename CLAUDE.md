@@ -126,6 +126,21 @@
 - Live 05.11.2026 am Container-Thermostat „Klimaanlage" (test.yaml auf smarthome, Sicherung test.yaml.vor-klima): Lüfter, Schwenken,
   Voreinstellung, Ist-Feuchte bestätigt. An echtem Klimagerät noch nie.
 
+## Sprachassistent (0.7.0, Stufen A+B der Machbarkeit Nextcloud/Claude/ESPHome-Sprachassistent-Machbarkeit.md)
+
+- api.proto: Abo 89, Anfrage 90, Antwort 91, Durchsage 119/120, Konfiguration 121/122/123; Fähigkeiten DeviceInfo Feld 17
+  (1 Assistent, 2 Lautsprecher, 4 API-Audio, 16 Durchsage). `libs/ESPHomeHubSprache.php`.
+- **Das Gerät bedient Konfiguration, Aktivierungswort, Durchsage und Sprachbefehle nur für EINEN Client** (ESPHome
+  voice_assistant.cpp client_subscription: der erste gewinnt; api_connection.cpp check_voice_assistant_api_connection_).
+  Deshalb Property `Sprachassistent` (Standard aus). Leere Konfiguration = keine Wörter oder anderer Client (HA).
+- Abo gilt je Verbindung: `sitzungVerwerfen()` setzt `abo` zurück, nach `entitaetenFertig` neu abonnieren.
+- Anfrage 90 (Aktivierungswort gehört) → Antwort 91 error=true, bis Stufe C (Sprachbefehle) gebaut ist.
+- Durchsage: Piper (Wyoming, JSON-Kopfzeile + data + payload, `wyomingLesen`) → WAV im Puffer (base64) → WebHook
+  `/hook/esphomehub/<ID>/durchsage-<n>.wav?k=<HookSchluessel>` → AnnounceRequest. Symcon leitet Unterpfade an den Hook
+  weiter (live 08.12.2026 geprüft, Präfix-Treffer). Symcon-Adresse: Property oder eigene IPv4 im /24 des Geräts.
+- Live 08.12.2026: Dietmars vorhandener Piper (Container `piper`, thorsten-high, 192.168.2.7:10200) braucht 5–6 s für
+  1,5 s Sprache. Echtes Gerät mit Sprachassistent: keins vorhanden (Host-Plattform hat kein Mikrofon).
+
 ## Offen / am echten Gerät prüfen
 
 - Kein echter ESP32/ESP8266 getestet, nur Host-Plattform auf dem Mac.

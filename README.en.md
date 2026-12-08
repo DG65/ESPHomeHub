@@ -1,7 +1,7 @@
 # ESPHomeHub
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHP%20module-blue)
-![Module version](https://img.shields.io/badge/Module-0.6.0-informational)
+![Module version](https://img.shields.io/badge/Module-0.7.0-informational)
 ![Symcon version](https://img.shields.io/badge/Symcon-9.0%2B-informational)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange)
 [![PayPal](https://img.shields.io/badge/PayPal-Donate-blue?logo=paypal)](https://paypal.me/DietmarGureth)
@@ -18,7 +18,7 @@ Bluetooth proxy. In Symcon this used to require MQTT as a detour. ESPHomeHub tal
 the same way Home Assistant does: one TCP connection per device, the device describes itself,
 changes arrive immediately.
 
-**Status 0.6.0:** configurator with device discovery, encrypted connection, keep-alive,
+**Status 0.7.0:** configurator with device discovery, encrypted connection, keep-alive,
 reconnect, device info and all common entities as variables. The user interface follows the
 language of Symcon (English or German). The Bluetooth proxy will be a separate module.
 
@@ -132,6 +132,26 @@ ESPH_Neuverbinden($id);    // reconnect
 ```
 
 Function names, idents and JSON keys are German and stay the same in every language.
+
+## Voice assistant (wake word, announcements)
+
+For devices with an ESPHome voice assistant (e.g. ReSpeaker, Voice PE) the ESPHome device shows the
+panel "🗣️ Voice assistant". Important: a device serves its voice assistant to **one** program only.
+If Home Assistant runs in parallel and uses it, leave the switch off.
+
+- **Use the voice assistant of this device** (default off): ESPHomeHub takes it over. The variable
+  **Wake word** (ident `Aktivierungswort`) shows the words the device knows and switches the active one.
+- **Announcements**: text is turned into speech by a [Piper](https://github.com/rhasspy/wyoming-piper)
+  service (Wyoming, port 10200) and played by the device. Enter the address of the Piper service;
+  ESPHomeHub then creates a WebHook from which the device fetches the audio file. The module finds
+  the address of Symcon by itself (in the device's network), or it can be entered.
+
+```php
+ESPH_Durchsage($id, 'The washing machine is done');   // returns feedback as text
+```
+
+Voice commands (recording, speech recognition, answer) are not supported yet. When the wake word is
+spoken, ESPHomeHub declines and the device signals an error.
 
 ## Form: layout
 

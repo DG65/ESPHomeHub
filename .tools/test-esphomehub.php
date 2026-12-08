@@ -84,6 +84,8 @@ class IPSModule
     protected function RegisterPropertyString($n, $v) { $this->z()['p'][$n] = (string)$v; }
     protected function RegisterPropertyInteger($n, $v) { $this->z()['p'][$n] = (int)$v; }
     protected function ReadPropertyString($n) { return (string)$this->z()['p'][$n]; }
+    protected function RegisterPropertyBoolean($n, $v) { $this->z()['p'][$n] = (bool)$v; }
+    protected function ReadPropertyBoolean($n) { return (bool)($this->z()['p'][$n] ?? false); }
     protected function ReadPropertyInteger($n) { return (int)$this->z()['p'][$n]; }
     protected function RegisterAttributeString($n, $v) { $this->z()['a'][$n] = (string)$v; }
     protected function RegisterAttributeInteger($n, $v) { $this->z()['a'][$n] = (int)$v; }
@@ -154,7 +156,8 @@ function IPS_GetInstance($id)
     }
     return ['ConnectionID' => $GLOBALS['VERBUNDEN_MIT']];
 }
-function IPS_GetProperty($id, $k) { return $id === 10000 ? $GLOBALS['Z'][10000]['p'][$k] : $GLOBALS['SOCKET'][$k]; }
+function IPS_GetProperty($id, $k) { return $id === 12345 ? ($GLOBALS['HOOKS'] ?? '[]') : ($id === 10000 ? $GLOBALS['Z'][10000]['p'][$k] : $GLOBALS['SOCKET'][$k]); }
+function Sys_GetNetworkInfo() { return [['IP' => '127.0.0.1'], ['IP' => '10.0.0.5'], ['IP' => '192.168.2.50']]; }
 // DNS-SD-Ersatz im Format, das Symcon 9.0 live liefert (28.10.2026)
 $GLOBALS['ZC'] = [];
 $GLOBALS['DNSSD'] = [10244];
@@ -163,6 +166,7 @@ function IPS_GetInstanceListByModuleID($g)
     return match ($g) {
         '{780B2D48-916C-4D59-AD35-5A429B2355A5}' => $GLOBALS['DNSSD'],
         '{796D9D82-B2F7-4F80-BAA7-8CC50237B2EF}' => isset($GLOBALS['Z'][10000]['p']['Host']) ? [10000] : [],
+        '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}' => [12345],
         default => [],
     };
 }
@@ -203,10 +207,13 @@ function IPS_GetVariable($id) { return ['VariableType' => $GLOBALS['Z'][10000]['
 function IPS_GetObject($id) { return ['ObjectPosition' => 0]; }
 function IPS_SetPosition($id, $p) { return true; }
 function GetValueFormatted($id) { return '…'; }
-function IPS_SetProperty($id, $k, $v) { $GLOBALS['SOCKET'][$k] = $v; }
+function IPS_SetProperty($id, $k, $v) { if ($id === 12345) { $GLOBALS['HOOKS'] = $v; return; } $GLOBALS['SOCKET'][$k] = $v; }
 function IPS_SetConfiguration($id, $json) { foreach (json_decode($json, true) as $k => $v) { $GLOBALS['SOCKET'][$k] = $v; } }
 function IPS_ApplyChanges($id)
 {
+    if ($id === 12345) {
+        return;
+    }
     $GLOBALS['SOCKET_APPLY'] = ($GLOBALS['SOCKET_APPLY'] ?? 0) + 1;
     $s = &$GLOBALS['SOCKET'];
     $t = $GLOBALS['TRANSPORT'];
@@ -461,7 +468,7 @@ final class SimGeraet
     public string $clientInfo = '';
     public array $daten = [];
     private string $puffer = '';
-    public function oeffnen(string $host, int $port): bool { $this->offen = $host === 'sim.local'; return $this->offen; }
+    public function oeffnen(string $host, int $port): bool { $this->offen = in_array($host, ['sim.local', '192.168.2.9'], true); return $this->offen; }
     public function schliessen(): void { $this->offen = false; $this->puffer = ''; }
     public function senden(string $bytes): void
     {
@@ -474,7 +481,11 @@ final class SimGeraet
             }
             $antwort = match ($r[1]) {
                 1 => ESPHomeHubProtokoll::klartextRahmen(2, ESPHomeHubProtokoll::feldZahl(1, 1) . ESPHomeHubProtokoll::feldZahl(2, 19) . ESPHomeHubProtokoll::feldText(4, 'sim')),
-                9 => ESPHomeHubProtokoll::klartextRahmen(10, ESPHomeHubProtokoll::feldText(2, 'sim') . ESPHomeHubProtokoll::feldText(3, 'AA:BB:CC:00:00:01') . ESPHomeHubProtokoll::feldText(4, '2026.10.1') . ESPHomeHubProtokoll::feldText(6, 'esp32dev') . ESPHomeHubProtokoll::feldText(13, 'Simulator Küche')),
+                9 => ESPHomeHubProtokoll::klartextRahmen(10, ESPHomeHubProtokoll::feldText(2, 'sim') . ESPHomeHubProtokoll::feldText(3, 'AA:BB:CC:00:00:01') . ESPHomeHubProtokoll::feldText(4, '2026.10.1') . ESPHomeHubProtokoll::feldText(6, 'esp32dev') . ESPHomeHubProtokoll::feldText(13, 'Simulator Küche')
+                    . (empty($GLOBALS['SIM_SPRACHE']) ? '' : ESPHomeHubProtokoll::feldZahl(17, 1 | 2 | 16))),
+                121 => ESPHomeHubProtokoll::klartextRahmen(122, (string)hex2bin($GLOBALS['FS'][$GLOBALS['SIM_KONFIG'] ?? 'konfig_nabu'])),
+                123 => (function () use ($r) { $GLOBALS['SIM_KONFIG'] = str_contains($r[2], 'hey_jarvis') ? 'konfig_jarvis' : 'konfig_nabu'; return ''; })(),
+                119 => ESPHomeHubProtokoll::klartextRahmen(120, (string)hex2bin($GLOBALS['FS']['durchsage_fertig'])),
                 11 => $GLOBALS['SIM_LISTE'],
                 20 => $GLOBALS['SIM_ZUSTAENDE'],
                 33 => ESPHomeHubProtokoll::klartextRahmen(26, $r[2]),   // Schalter: Gerät meldet den neuen Zustand zurück
@@ -676,6 +687,128 @@ try {
 }
 $GLOBALS['GELOESCHT'] = false;
 pruefe($still, 'Statusmeldung nach dem Löschen wird ignoriert');
+
+// ------------------------------------------------------------------ 4a. Sprachassistent (0.7.0)
+abschnitt('Sprachassistent: Protokoll gegen api_pb2, Wyoming gegen wyoming');
+$fs = json_decode((string)file_get_contents(__DIR__ . '/fixture-sprache.json'), true);
+$GLOBALS['FS'] = $fs;
+$S = ESPHomeHubSprache::class;
+pruefe(bin2hex($S::abo(true)) === $fs['abo_an'] && bin2hex($S::abo(false)) === $fs['abo_aus'], 'SubscribeVoiceAssistantRequest an/aus wie api_pb2');
+pruefe(bin2hex($S::konfigSetzen(['hey_jarvis'])) === $fs['setzen_jarvis'], 'VoiceAssistantSetConfiguration wie api_pb2');
+pruefe(bin2hex($S::durchsage($fs['durchsage_url'], 'Die Waschmaschine ist fertig')) === $fs['durchsage'], 'VoiceAssistantAnnounceRequest wie api_pb2');
+pruefe(bin2hex($S::antwortAbgelehnt()) === $fs['antwort_abgelehnt'], 'VoiceAssistantResponse(error) wie api_pb2');
+$k = $S::konfiguration((string)hex2bin($fs['konfig_nabu']));
+pruefe($k === ['woerter' => ['okay_nabu' => 'Okay Nabu', 'hey_jarvis' => 'Hey Jarvis'], 'aktiv' => ['okay_nabu'], 'max' => 1], 'ConfigurationResponse gelesen: ' . json_encode($k));
+pruefe($S::konfiguration((string)hex2bin($fs['konfig_leer'])) === ['woerter' => [], 'aktiv' => [], 'max' => 0], 'leere Konfiguration (Assistent belegt/ohne Wörter)');
+pruefe($S::anfrage((string)hex2bin($fs['anfrage_start'])) === ['start' => true, 'wort' => 'Okay Nabu'] && $S::durchsageFertig((string)hex2bin($fs['durchsage_fertig'])), 'VoiceAssistantRequest und AnnounceFinished gelesen');
+pruefe(ESPHomeHubProtokoll::deviceInfo((string)hex2bin($fs['geraeteinfo']))['sprache'] === $fs['geraeteinfo_flags'], 'Geräteinfo: Sprachfähigkeiten (Feld 17)');
+// Wyoming
+$puffer = (string)hex2bin($fs['piper_antwort']);
+$alle = $S::wyomingLesen($puffer);
+pruefe(array_column($alle, 'typ') === ['audio-start', 'audio-chunk', 'audio-chunk', 'audio-stop'] && $puffer === '' && ($alle[1]['daten']['rate'] ?? 0) === 22050, 'Wyoming-Ereignisse der Bibliothek gelesen');
+$stueckweise = '';
+$gelesen = [];
+foreach (str_split((string)hex2bin($fs['piper_antwort']), 7) as $teil) {
+    $stueckweise .= $teil;
+    $gelesen = array_merge($gelesen, $S::wyomingLesen($stueckweise));
+}
+pruefe(array_column($gelesen, 'typ') === array_column($alle, 'typ') && $gelesen[2]['nutzlast'] === $alle[2]['nutzlast'], 'Wyoming in 7-Byte-Stücken: gleiche Ereignisse');
+$anfrage = '';
+ESPHomeHubSprache::$verbindung = function (string $host, int $port, string $bytes) use (&$anfrage, $fs) {
+    $anfrage = $host . ':' . $port . '|' . $bytes;
+    return (string)hex2bin($fs['piper_antwort']);
+};
+$a = $S::sprechen('192.168.2.7', 'Hallo Küche', 'de_DE-thorsten-medium');
+[$ziel, $roh] = explode('|', $anfrage, 2);
+$ev = $S::wyomingLesen($roh);
+pruefe($ziel === '192.168.2.7:10200' && ($ev[0]['typ'] ?? '') === 'synthesize' && ($ev[0]['daten']['text'] ?? '') === 'Hallo Küche'
+    && ($ev[0]['daten']['voice']['name'] ?? '') === 'de_DE-thorsten-medium', 'synthesize an Standardport 10200 mit Text und Stimme');
+pruefe(bin2hex($a['pcm']) === $fs['piper_pcm'] && $a['rate'] === 22050 && $a['breite'] === 2 && $a['kanaele'] === 1, 'Piper-Audio zusammengesetzt');
+pruefe(bin2hex($S::wav($a['pcm'], 22050, 2, 1)) === $fs['wav'] && bin2hex($S::wav($a['pcm'], 16000, 2, 2)) === $fs['wav_stereo'], 'WAV (mono, stereo) byte-gleich mit Pythons wave-Modul');
+pruefe($S::adresse('[fd00::5]:10300', 1) === ['fd00::5', 10300] && $S::adresse('piper.local', 10200) === ['piper.local', 10200], 'Adressen mit/ohne Port, IPv6');
+
+abschnitt('Sprachassistent im Gerätemodul (simuliertes Gerät)');
+$GLOBALS['SIM_SPRACHE'] = true;
+$GLOBALS['SIM_KONFIG'] = 'konfig_nabu';
+$GLOBALS['HOOKS'] = '[]';
+$hostVorher = $GLOBALS['Z'][10000]['p']['Host'];
+$GLOBALS['Z'][10000]['p']['Host'] = '192.168.2.9';   // Gerät per IP: Symcon-Adresse im selben Netz wählen
+$sim->empfangen = [];
+geraet()->ApplyChanges();
+pumpen();
+pruefe(!in_array(89, $sim->empfangen, true), 'Schalter aus: kein Abo, obwohl das Gerät einen Assistenten hat');
+$formS = json_decode(konsole(geraet()->GetConfigurationForm()), true);
+pruefe(in_array('🗣️  Sprachassistent', array_column($formS['elements'], 'caption'), true), 'Panel „Sprachassistent" erscheint bei Geräten mit Assistent');
+pruefe(str_contains(geraet()->Durchsage('Test'), 'einschalten'), 'Durchsage bei ausgeschaltetem Assistenten: klarer Hinweis');
+$GLOBALS['Z'][10000]['p']['Sprachassistent'] = true;
+$GLOBALS['Z'][10000]['p']['PiperAdresse'] = '192.168.2.7:10200';
+$sim->empfangen = [];
+geraet()->ApplyChanges();
+pumpen();
+pruefe(array_slice($sim->empfangen, 0, 2) === [89, 121], 'eingeschaltet: Abo und Konfiguration angefragt (' . implode(',', $sim->empfangen) . ')');
+$hooks = json_decode($GLOBALS['HOOKS'], true);
+pruefe($hooks === [['Hook' => '/hook/esphomehub/10000', 'TargetID' => 10000]] && strlen(zustand()['a']['HookSchluessel']) === 32, 'WebHook eingetragen, Schlüssel erzeugt');
+$wv = zustand()['v']['Aktivierungswort'] ?? [];
+pruefe(($wv['wert'] ?? '') === 'okay_nabu' && array_column(json_decode($wv['pres']['OPTIONS'] ?? '[]', true), 'Caption', 'Value') === ['okay_nabu' => 'Okay Nabu', 'hey_jarvis' => 'Hey Jarvis']
+    && ($wv['aktion'] ?? false), 'Variable Aktivierungswort mit den Wörtern des Geräts, aktiv: Okay Nabu');
+$sim->empfangen = [];
+$sim->daten = [];
+geraet()->RequestAction('Aktivierungswort', 'hey_jarvis');
+pruefe(($sim->empfangen[0] ?? 0) === 123 && bin2hex($sim->daten[0]) === $fs['setzen_jarvis'] && ($sim->empfangen[1] ?? 0) === 121, 'Aktivierungswort setzen: SetConfiguration wie api_pb2, danach neu anfragen');
+pruefe((zustand()['v']['Aktivierungswort']['wert'] ?? '') === 'okay_nabu', 'Variable wartet auf die Bestätigung des Geräts');
+pumpen();
+pruefe((zustand()['v']['Aktivierungswort']['wert'] ?? '') === 'hey_jarvis', 'Variable folgt der neuen Konfiguration des Geräts');
+pruefe($fehler('Aktivierungswort', 'alexa') !== '', 'unbekanntes Aktivierungswort abgelehnt');
+// Gerät hört das Aktivierungswort: ESPHomeHub lehnt ab (Sprachbefehle gibt es noch nicht)
+$sim->empfangen = [];
+$sim->daten = [];
+empfangen(ESPHomeHubProtokoll::klartextRahmen(90, (string)hex2bin($fs['anfrage_start'])));
+pruefe($sim->empfangen === [91] && bin2hex($sim->daten[0]) === $fs['antwort_abgelehnt'], 'VoiceAssistantRequest → VoiceAssistantResponse(error)');
+// Durchsage über Piper (nachgebildet) und WebHook
+$sim->empfangen = [];
+$sim->daten = [];
+$rueck = geraet()->Durchsage('Die Waschmaschine ist fertig');
+$ann = ESPHomeHubProtokoll::zerlegen($sim->daten[0] ?? '');
+$url = ESPHomeHubProtokoll::text($ann, 1);
+pruefe(str_starts_with($rueck, '✅') && $sim->empfangen === [119] && ESPHomeHubProtokoll::text($ann, 2) === 'Die Waschmaschine ist fertig', 'Durchsage: AnnounceRequest mit Text gesendet (' . $rueck . ')');
+pruefe((bool)preg_match('#^http://192\.168\.2\.50:3777/hook/esphomehub/10000/durchsage-1\.wav\?k=[0-9a-f]{32}$#', $url), 'URL: Symcon-Adresse im Netz des Geräts, Port 3777, Schlüssel: ' . $url);
+parse_str((string)parse_url($url, PHP_URL_QUERY), $_GET);
+ob_start();
+geraet()->ProcessHookData();
+$geliefert = ob_get_clean();
+pruefe(bin2hex($geliefert) === $fs['wav'], 'WebHook liefert die WAV-Datei');
+$_GET = ['k' => 'falsch'];
+ob_start();
+geraet()->ProcessHookData();
+pruefe(ob_get_clean() === 'Not found', 'WebHook ohne richtigen Schlüssel: nichts');
+$GLOBALS['Z'][10000]['p']['SymconAdresse'] = 'symcon.local';
+geraet()->Durchsage('Zwei');
+pruefe(str_starts_with(ESPHomeHubProtokoll::text(ESPHomeHubProtokoll::zerlegen(end($sim->daten)), 1), 'http://symcon.local:3777/hook/esphomehub/10000/durchsage-2.wav'), 'eigene Symcon-Adresse ohne Port: Webserver-Port ergänzt');
+$GLOBALS['Z'][10000]['p']['SymconAdresse'] = '';
+ESPHomeHubSprache::$verbindung = fn () => throw new RuntimeException('Piper unter x ist nicht erreichbar (weg).');
+pruefe(str_starts_with(geraet()->Durchsage('Drei'), '⛔ Piper unter'), 'Piper nicht erreichbar: Fehler als Text');
+ESPHomeHubSprache::$verbindung = null;
+// Gerät meldet keine Wörter (Assistent belegt durch HA)
+$GLOBALS['SIM_KONFIG'] = 'konfig_leer';
+geraet()->RequestAction('Aktivierungswort', 'hey_jarvis');
+pumpen();
+$formS = json_decode(konsole(geraet()->GetConfigurationForm()), true);
+$capsS = [];
+array_walk_recursive($formS, function ($v, $k) use (&$capsS) { if ($k === 'caption') { $capsS[] = $v; } });
+pruefe((bool)array_filter($capsS, fn ($c) => str_contains($c, 'anderes Programm')), 'keine Wörter gemeldet: Hinweis auf anderes Programm im Panel');
+// wieder ausschalten: Abo abgeben, WebHook weg
+$GLOBALS['Z'][10000]['p']['Sprachassistent'] = false;
+$sim->empfangen = [];
+$sim->daten = [];
+geraet()->ApplyChanges();
+pumpen();
+pruefe($sim->empfangen === [89] && bin2hex($sim->daten[0]) === $fs['abo_aus'] && json_decode($GLOBALS['HOOKS'], true) === [], 'ausgeschaltet: Abo abgegeben, WebHook entfernt');
+$GLOBALS['SIM_SPRACHE'] = false;
+$GLOBALS['Z'][10000]['p']['PiperAdresse'] = '';
+$GLOBALS['Z'][10000]['p']['Host'] = $hostVorher;
+geraet()->ApplyChanges();
+pumpen();
+pruefe(zustand()['status'] === 102 && (json_decode(zustand()['a']['Geraet'], true)['sprache'] ?? -1) === 0, 'zurück zum Gerät ohne Sprachassistent');
 
 // ------------------------------------------------------------------ 4b. Konfigurator
 abschnitt('Konfigurator (DNS-SD wie Symcon 9.0)');

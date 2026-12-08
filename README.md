@@ -1,7 +1,7 @@
 # ESPHomeHub
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Modul Version](https://img.shields.io/badge/Modul-0.6.0-informational)
+![Modul Version](https://img.shields.io/badge/Modul-0.7.0-informational)
 ![Symcon Version](https://img.shields.io/badge/Symcon-9.0%2B-informational)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange)
 [![Check Style](https://github.com/DG65/ESPHomeHub/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/ESPHomeHub/actions/workflows/check-style.yml)
@@ -19,7 +19,7 @@ ein Licht oder einen Bluetooth-Proxy. Bisher ging das in Symcon nur über MQTT a
 ESPHomeHub spricht das Gerät so an wie Home Assistant: eine TCP-Verbindung je Gerät, das Gerät
 beschreibt sich selbst, Änderungen kommen sofort.
 
-**Stand 0.6.0:** Konfigurator mit Gerätesuche, Verbindung mit Verschlüsselung, Lebenszeichen,
+**Stand 0.7.0:** Konfigurator mit Gerätesuche, Verbindung mit Verschlüsselung, Lebenszeichen,
 Wiederverbinden, Geräteinfo und alle gängigen Entitäten als Variablen. Die Oberfläche folgt der
 Sprache von Symcon (Deutsch oder Englisch). Der Bluetooth-Proxy wird ein eigenes Modul.
 
@@ -131,6 +131,26 @@ ESPH_GetEntities($id);     // JSON: alle Entitäten mit Typ, Name, Fähigkeiten;
 ESPHC_GetDevices($id);     // Konfigurator: gefundene Geräte als JSON
 ESPH_Neuverbinden($id);
 ```
+
+## Sprachassistent (Aktivierungswort, Durchsagen)
+
+Für Geräte mit ESPHome-Sprachassistent (z. B. ReSpeaker, Voice PE) erscheint im ESPHome-Gerät das
+Panel „🗣️ Sprachassistent“. Wichtig: Ein Gerät bedient seinen Sprachassistenten nur für **ein**
+Programm. Läuft Home Assistant parallel und nutzt ihn, den Schalter aus lassen.
+
+- **Sprachassistent dieses Geräts nutzen** (Standard aus): ESPHomeHub übernimmt ihn. Die Variable
+  **Aktivierungswort** zeigt die Wörter, die das Gerät kennt, und stellt das aktive um.
+- **Durchsagen**: Text wird über einen [Piper](https://github.com/rhasspy/wyoming-piper)-Dienst
+  (Wyoming, Port 10200) zu Sprache und vom Gerät abgespielt. Dafür Adresse des Piper-Dienstes
+  eintragen; ESPHomeHub legt dann einen WebHook an, über den das Gerät die Audiodatei holt.
+  Die Adresse von Symcon ermittelt das Modul selbst (im Netz des Geräts) oder sie wird eingetragen.
+
+```php
+ESPH_Durchsage($id, 'Die Waschmaschine ist fertig');   // gibt eine Rückmeldung als Text zurück
+```
+
+Sprachbefehle (Aufnahme, Spracherkennung, Antwort) gehen noch nicht. Sagt man das Aktivierungswort,
+lehnt ESPHomeHub ab und das Gerät zeigt einen Fehler.
 
 ## Formular: Aufbau
 

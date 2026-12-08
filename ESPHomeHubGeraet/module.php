@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/ESPHomeHubSitzung.php';
 require_once __DIR__ . '/../libs/ESPHomeHubEntitaeten.php';
+require_once __DIR__ . '/../libs/ESPHomeHubSprache.php';
 require_once __DIR__ . '/../libs/ESPHomeHubFormular.php';
 
 // ===========================================================================
@@ -40,6 +41,8 @@ class ESPHomeHubGeraet extends IPSModule
 
     private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
     private const DATA_ZUM_IO = '{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}';
+    private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
+    private const WEBSERVER = '{D83E9CCF-9869-420F-8306-2B043E9BA180}';
 
     private const STATUS_SCHLUESSEL_FALSCH = 201;
     private const STATUS_VERSCHLUESSELUNG = 202;
@@ -60,6 +63,12 @@ class ESPHomeHubGeraet extends IPSModule
         // JEDER Verbindung gebraucht. Im Formular als PasswordTextBox verdeckt.
         $this->RegisterPropertyString('Schluessel', '');
         $this->RegisterPropertyString('FormLayout', '[]');
+        // Sprachassistent (0.7.0): standardmäßig aus, denn das Gerät bedient ihn nur für EIN Programm
+        // (oft Home Assistant). Piper (Wyoming) erzeugt die Sprache für Durchsagen.
+        $this->RegisterPropertyBoolean('Sprachassistent', false);
+        $this->RegisterPropertyString('PiperAdresse', '');
+        $this->RegisterPropertyString('PiperStimme', '');
+        $this->RegisterPropertyString('SymconAdresse', '');
 
         $this->RegisterAttributeString('Geraet', '{}');
         $this->RegisterAttributeString('Verbindung', '{}');
@@ -68,10 +77,21 @@ class ESPHomeHubGeraet extends IPSModule
         $this->RegisterAttributeBoolean('Gesperrt', false);
         $this->RegisterAttributeString('Angewendet', '');
         $this->RegisterAttributeInteger('Eltern', 0);
+        $this->RegisterAttributeString('Sprache', '{}');
+        $this->RegisterAttributeString('HookSchluessel', '');
         $this->registerFormAttributes();
 
         $this->RequireParent(self::CLIENT_SOCKET);
         $this->RegisterTimer('Wache', 0, 'ESPH_Wache($_IPS[\'TARGET\']);');
+    }
+
+    public function Destroy()
+    {
+        // Destroy läuft auch beim Beenden von Symcon; den WebHook nur entfernen, wenn die Instanz wirklich weg ist.
+        if (IPS_GetKernelRunlevel() === KR_READY && !IPS_InstanceExists($this->InstanceID)) {
+            $this->webhookEntfernen('/hook/esphomehub/' . $this->InstanceID);
+        }
+        parent::Destroy();
     }
 
     public function ApplyChanges()
@@ -94,6 +114,7 @@ class ESPHomeHubGeraet extends IPSModule
         // Jede Übernahme ist ein neuer Versuch, auch nach einem Schlüsselfehler.
         $this->WriteAttributeBoolean('Gesperrt', false);
         $this->elternBeobachten();
+        $this->sprachWebhook();
 
         $schluessel = trim($this->ReadPropertyString('Schluessel'));
         // Den Socket nur neu aufbauen, wenn sich Adresse, Port oder Schlüssel geändert haben. ApplyChanges
@@ -114,6 +135,8 @@ class ESPHomeHubGeraet extends IPSModule
                 // Socket steht schon: nur die API-Sitzung neu beginnen, ohne Schließen/Öffnen.
                 $this->sitzungVerwerfen();
                 $this->sitzungStarten();
+            } else {
+                $this->sprachAbo();   // Schalter „Sprachassistent" geändert: sofort übernehmen bzw. abgeben
             }
             return;
         }
@@ -232,6 +255,10 @@ class ESPHomeHubGeraet extends IPSModule
     /** Variable schalten: Wert an das Gerät senden; die Variable folgt der Rückmeldung. */
     public function RequestAction($Ident, $Value)
     {
+        if ($Ident === 'Aktivierungswort') {
+            $this->aktivierungswortSetzen((string)$Value);
+            return;
+        }
         $ziel = ESPHomeHubEntitaeten::identLesen((string)$Ident);
         $e = $ziel === null ? null : ($this->entitaeten()[$ziel[0]] ?? null);
         if ($e === null) {
@@ -323,6 +350,7 @@ class ESPHomeHubGeraet extends IPSModule
                 return;
             case 'entitaetenFertig':
                 $this->entitaetenUebernehmen();
+                $this->sprachAbo();
                 return;
             case 'nachricht':
                 $this->nachricht((int)$e[1], (string)$e[2]);
@@ -391,6 +419,7 @@ class ESPHomeHubGeraet extends IPSModule
     private function sitzungVerwerfen(): void
     {
         $this->SetBuffer('Sitzung', '');
+        $this->sprachMerken(['abo' => false]);   // das Abo gilt nur für die jeweilige Verbindung
         $this->verbundenSetzen(false);
     }
 
@@ -540,6 +569,22 @@ class ESPHomeHubGeraet extends IPSModule
 
     private function nachricht(int $typ, string $daten): void
     {
+        switch ($typ) {
+            case ESPHomeHubSprache::KONFIG:
+                $this->sprachKonfiguration(ESPHomeHubSprache::konfiguration($daten));
+                return;
+            case ESPHomeHubSprache::ANFRAGE:
+                $a = ESPHomeHubSprache::anfrage($daten);
+                $this->SendDebug('Sprache', ($a['start'] ? 'Aktivierungswort erkannt' : 'Ende') . ($a['wort'] !== '' ? ' (' . $a['wort'] . ')' : '')
+                    . ' — Sprachbefehle bedient ESPHomeHub noch nicht, abgelehnt', 0);
+                if ($a['start']) {
+                    $this->nachrichtSenden(ESPHomeHubSprache::ANTWORT, ESPHomeHubSprache::antwortAbgelehnt());
+                }
+                return;
+            case ESPHomeHubSprache::DURCHSAGE_FERTIG:
+                $this->SendDebug('Durchsage', ESPHomeHubSprache::durchsageFertig($daten) ? 'abgespielt' : 'nicht abgespielt', 0);
+                return;
+        }
         if (ESPHomeHubEntitaeten::istListe($typ)) {
             $neu = json_decode($this->GetBuffer('EntitaetenNeu'), true) ?: ['liste' => [], 'fehlt' => []];
             $e = ESPHomeHubEntitaeten::beschreiben($typ, $daten);
@@ -730,7 +775,12 @@ class ESPHomeHubGeraet extends IPSModule
     /** Fachpanels in Standardreihenfolge; die Schlüssel sind stabil (FormLayout), die Überschriften dürfen sich ändern. */
     private function fachpanels(): array
     {
-        return ['verbindung' => $this->formVerbindung(), 'geraet' => $this->formGeraet(), 'entitaeten' => $this->formEntitaeten()];
+        $panels = ['verbindung' => $this->formVerbindung(), 'geraet' => $this->formGeraet(), 'entitaeten' => $this->formEntitaeten()];
+        // Panel „Sprachassistent" nur bei Geräten, die einen haben (oder wenn er schon eingeschaltet ist)
+        if ($this->sprachFlags() & ESPHomeHubSprache::KANN_ASSISTENT || $this->ReadPropertyBoolean('Sprachassistent')) {
+            $panels['sprache'] = $this->formSprache();
+        }
+        return $panels;
     }
 
     private function formVerbindung(): array
@@ -822,6 +872,266 @@ class ESPHomeHubGeraet extends IPSModule
             default:
                 return ESPHomeHubText::t('ℹ️ No address entered yet.');
         }
+    }
+
+    // ------------------------------------------------------------------ Sprachassistent (0.7.0)
+
+    /** Text als Durchsage auf dem Gerät abspielen; Piper (Wyoming) erzeugt die Sprache. Gibt eine Rückmeldung als Text zurück. */
+    public function Durchsage(string $Text): string
+    {
+        $Text = trim($Text);
+        if ($Text === '') {
+            return ESPHomeHubText::t('⛔ No text given.');
+        }
+        if (!$this->ReadPropertyBoolean('Sprachassistent')) {
+            return ESPHomeHubText::t('⛔ Turn on "Use the voice assistant of this device" first and apply.');
+        }
+        if (($this->sprachFlags() & ESPHomeHubSprache::KANN_DURCHSAGE) === 0) {
+            return ESPHomeHubText::t('⛔ This device does not support announcements.');
+        }
+        if (trim($this->ReadPropertyString('PiperAdresse')) === '') {
+            return ESPHomeHubText::t('⛔ Enter the address of the Piper service first.');
+        }
+        try {
+            $a = ESPHomeHubSprache::sprechen($this->ReadPropertyString('PiperAdresse'), $Text, trim($this->ReadPropertyString('PiperStimme')));
+        } catch (RuntimeException $ex) {
+            return '⛔ ' . $ex->getMessage();
+        }
+        $nr = (int)$this->GetBuffer('DurchsageNr') + 1;
+        $this->SetBuffer('DurchsageNr', (string)$nr);
+        $this->SetBuffer('DurchsageWav', base64_encode(ESPHomeHubSprache::wav($a['pcm'], $a['rate'], $a['breite'], $a['kanaele'])));
+        $url = $this->durchsageUrl($nr);
+        if (!$this->nachrichtSenden(ESPHomeHubSprache::DURCHSAGE, ESPHomeHubSprache::durchsage($url, $Text))) {
+            return ESPHomeHubText::t('⛔ Not sent: the device is not connected.');
+        }
+        $this->SendDebug('Durchsage', $url, 0);
+        $sekunden = round(strlen($a['pcm']) / max(1, $a['rate'] * $a['breite'] * $a['kanaele']), 1);
+        return ESPHomeHubText::t('✅ Announcement sent (%s s).', $sekunden);
+    }
+
+    /** WebHook: liefert die zuletzt erzeugte Durchsage als WAV an das Gerät (nur mit Schlüssel). */
+    public function ProcessHookData()
+    {
+        $soll = $this->ReadAttributeString('HookSchluessel');
+        $wav = (string)base64_decode($this->GetBuffer('DurchsageWav'));
+        $kopf = !headers_sent();
+        if ($soll === '' || !hash_equals($soll, (string)($_GET['k'] ?? '')) || $wav === '') {
+            if ($kopf) {
+                http_response_code(404);
+            }
+            echo 'Not found';
+            return;
+        }
+        if ($kopf) {
+            header('Content-Type: audio/wav');
+            header('Content-Length: ' . strlen($wav));
+            header('Cache-Control: no-store');
+        }
+        echo $wav;
+    }
+
+    private function sprachFlags(): int
+    {
+        $g = json_decode($this->ReadAttributeString('Geraet'), true) ?: [];
+        return (int)($g['sprache'] ?? 0);
+    }
+
+    private function sprachStand(): array
+    {
+        return json_decode($this->ReadAttributeString('Sprache'), true) ?: [];
+    }
+
+    private function sprachMerken(array $neu): void
+    {
+        $this->WriteAttributeString('Sprache', (string)json_encode($neu + $this->sprachStand()));
+    }
+
+    /** Sprachassistent je nach Einstellung abonnieren bzw. abgeben; nur bei Geräten mit Sprachassistent. */
+    private function sprachAbo(): void
+    {
+        if (($this->sprachFlags() & ESPHomeHubSprache::KANN_ASSISTENT) === 0) {
+            return;
+        }
+        if ($this->ReadPropertyBoolean('Sprachassistent')) {
+            if ($this->nachrichtSenden(ESPHomeHubSprache::ABO, ESPHomeHubSprache::abo(true))) {
+                $this->sprachMerken(['abo' => true]);
+                $this->nachrichtSenden(ESPHomeHubSprache::KONFIG_ANFRAGE, '');
+            }
+        } elseif ($this->sprachStand()['abo'] ?? false) {
+            $this->nachrichtSenden(ESPHomeHubSprache::ABO, ESPHomeHubSprache::abo(false));
+            $this->WriteAttributeString('Sprache', '{}');
+        }
+    }
+
+    private function sprachKonfiguration(array $k): void
+    {
+        $this->sprachMerken(['woerter' => $k['woerter'], 'aktiv' => $k['aktiv'], 'max' => $k['max'], 'zuletzt' => time()]);
+        $this->SendDebug('Sprache', 'Aktivierungswörter ' . json_encode($k, JSON_UNESCAPED_UNICODE), 0);
+        if ($k['woerter'] === []) {
+            return;
+        }
+        $optionen = [];
+        foreach ($k['woerter'] as $id => $text) {
+            $optionen[] = ['Value' => (string)$id, 'Caption' => (string)$text, 'IconActive' => false, 'IconValue' => '', 'Color' => -1];
+        }
+        $this->variableSicherstellen(['ident' => 'Aktivierungswort', 'name' => ESPHomeHubText::t('Wake word'), 'typ' => VARIABLETYPE_STRING,
+            'pres' => ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'OPTIONS' => (string)json_encode($optionen)], 'aktion' => true], 2);
+        $this->wertSetzen('Aktivierungswort', (string)($k['aktiv'][0] ?? ''));
+    }
+
+    private function aktivierungswortSetzen(string $id): void
+    {
+        $woerter = $this->sprachStand()['woerter'] ?? [];
+        if (!isset($woerter[$id])) {
+            throw new Exception(ESPHomeHubText::t('"%s" is not an option of "%s".', $id, ESPHomeHubText::t('Wake word')));
+        }
+        if (!$this->nachrichtSenden(ESPHomeHubSprache::KONFIG_SETZEN, ESPHomeHubSprache::konfigSetzen([$id]))) {
+            throw new Exception(ESPHomeHubText::t('"%s" not sent: device is not connected.', ESPHomeHubText::t('Wake word')));
+        }
+        // Das Gerät bestätigt nicht von selbst: Konfiguration neu holen, die Variable folgt der Antwort.
+        $this->nachrichtSenden(ESPHomeHubSprache::KONFIG_ANFRAGE, '');
+    }
+
+    /** Adresse, unter der das Gerät Symcon erreicht (für die Durchsage-URL). */
+    private function symconAdresse(): string
+    {
+        $eigen = trim($this->ReadPropertyString('SymconAdresse'));
+        if ($eigen !== '') {
+            return str_contains($eigen, ':') ? $eigen : $eigen . ':' . $this->webPort();
+        }
+        $ip = $this->eigeneIp();
+        return $ip === '' ? '' : $ip . ':' . $this->webPort();
+    }
+
+    /** Eigene IPv4 im selben Netz wie das Gerät (erste drei Stellen gleich), sonst die erste nicht-lokale. */
+    private function eigeneIp(): string
+    {
+        if (!function_exists('Sys_GetNetworkInfo')) {
+            return '';
+        }
+        $geraet = gethostbyname($this->host());
+        $kandidaten = [];
+        foreach ((array)@Sys_GetNetworkInfo() as $n) {
+            $ip = (string)($n['IP'] ?? '');
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && !str_starts_with($ip, '127.')) {
+                $kandidaten[] = $ip;
+            }
+        }
+        $netz = implode('.', array_slice(explode('.', $geraet), 0, 3)) . '.';
+        foreach ($kandidaten as $ip) {
+            if (str_starts_with($ip, $netz)) {
+                return $ip;
+            }
+        }
+        return $kandidaten[0] ?? '';
+    }
+
+    private function webPort(): int
+    {
+        foreach (@IPS_GetInstanceListByModuleID(self::WEBSERVER) ?: [] as $id) {
+            $port = (int)@IPS_GetProperty($id, 'Port');
+            if ($port > 0) {
+                return $port;
+            }
+        }
+        return 3777;
+    }
+
+    private function durchsageUrl(int $nr): string
+    {
+        return 'http://' . $this->symconAdresse() . '/hook/esphomehub/' . $this->InstanceID . '/durchsage-' . $nr . '.wav?k=' . $this->ReadAttributeString('HookSchluessel');
+    }
+
+    /** WebHook nur, solange Sprachassistent und Piper eingestellt sind (vom Nutzer so gewählt). */
+    private function sprachWebhook(): void
+    {
+        $pfad = '/hook/esphomehub/' . $this->InstanceID;
+        if ($this->ReadPropertyBoolean('Sprachassistent') && trim($this->ReadPropertyString('PiperAdresse')) !== '') {
+            if ($this->ReadAttributeString('HookSchluessel') === '') {
+                $this->WriteAttributeString('HookSchluessel', bin2hex(random_bytes(16)));
+            }
+            $this->webhookEintragen($pfad);
+        } else {
+            $this->webhookEntfernen($pfad);
+        }
+    }
+
+    /** Eintrag „$pfad → diese Instanz" im WebHook Control sicherstellen (Muster wie FrigateHub/NRGDashboard). */
+    private function webhookEintragen(string $pfad): void
+    {
+        $ids = IPS_GetInstanceListByModuleID(self::WEBHOOK_CONTROL);
+        if (count($ids) === 0) {
+            return;
+        }
+        $hooks = json_decode((string)IPS_GetProperty($ids[0], 'Hooks'), true);
+        $hooks = is_array($hooks) ? $hooks : [];
+        foreach ($hooks as $i => $hook) {
+            if (($hook['Hook'] ?? '') === $pfad) {
+                if ((int)$hook['TargetID'] === $this->InstanceID) {
+                    return;
+                }
+                $hooks[$i]['TargetID'] = $this->InstanceID;
+                IPS_SetProperty($ids[0], 'Hooks', json_encode($hooks));
+                IPS_ApplyChanges($ids[0]);
+                return;
+            }
+        }
+        $hooks[] = ['Hook' => $pfad, 'TargetID' => $this->InstanceID];
+        IPS_SetProperty($ids[0], 'Hooks', json_encode($hooks));
+        IPS_ApplyChanges($ids[0]);
+    }
+
+    private function webhookEntfernen(string $pfad): void
+    {
+        $ids = IPS_GetInstanceListByModuleID(self::WEBHOOK_CONTROL);
+        if (count($ids) === 0) {
+            return;
+        }
+        $hooks = json_decode((string)IPS_GetProperty($ids[0], 'Hooks'), true);
+        $hooks = is_array($hooks) ? $hooks : [];
+        $neu = array_values(array_filter($hooks, fn ($h) => !(($h['Hook'] ?? '') === $pfad && (int)($h['TargetID'] ?? 0) === $this->InstanceID)));
+        if (count($neu) !== count($hooks)) {
+            IPS_SetProperty($ids[0], 'Hooks', json_encode($neu));
+            IPS_ApplyChanges($ids[0]);
+        }
+    }
+
+    private function formSprache(): array
+    {
+        $flags = $this->sprachFlags();
+        $stand = $this->sprachStand();
+        $an = $this->ReadPropertyBoolean('Sprachassistent');
+        $kann = [];
+        foreach ([ESPHomeHubSprache::KANN_DURCHSAGE => 'announcements', ESPHomeHubSprache::KANN_LAUTSPRECHER => 'audio output', ESPHomeHubSprache::KANN_API_AUDIO => 'microphone over the API'] as $bit => $text) {
+            if ($flags & $bit) {
+                $kann[] = ESPHomeHubText::t($text);
+            }
+        }
+        $woerter = $stand['woerter'] ?? [];
+        if (!$an) {
+            $zustand = 'ℹ️ Off: the device keeps its voice assistant for other programs.';
+        } elseif ($woerter !== []) {
+            $aktiv = array_map(fn ($id) => (string)($woerter[$id] ?? $id), $stand['aktiv'] ?? []);
+            $zustand = ESPHomeHubText::t('✅ Voice assistant taken over. Wake words: %s; active: %s.', implode(', ', $woerter), $aktiv === [] ? '—' : implode(', ', $aktiv));
+        } elseif (isset($stand['zuletzt'])) {
+            $zustand = '⚠️ The device did not report any wake words. Either it has none, or another program (e.g. Home Assistant) already uses its voice assistant – the device serves only one.';
+        } else {
+            $zustand = 'ℹ️ Waiting for the device …';
+        }
+        $auto = $this->symconAdresse();
+        return [
+            'type' => 'ExpansionPanel', 'expanded' => false, 'caption' => '🗣️  Voice assistant',
+            'items' => [
+                ['type' => 'Label', 'caption' => $kann === [] ? 'The device reports a voice assistant.' : ESPHomeHubText::t('The device reports a voice assistant with: %s.', implode(', ', $kann))],
+                ['type' => 'CheckBox', 'name' => 'Sprachassistent', 'caption' => 'Use the voice assistant of this device (the device serves only one program: leave this off if Home Assistant uses it)'],
+                ['type' => 'Label', 'caption' => $zustand],
+                ['type' => 'ValidationTextBox', 'name' => 'PiperAdresse', 'caption' => 'Piper service (Wyoming) for announcements, e.g. 192.168.1.10:10200'],
+                ['type' => 'ValidationTextBox', 'name' => 'PiperStimme', 'caption' => 'Voice (empty = default of the Piper service, e.g. de_DE-thorsten-medium)'],
+                ['type' => 'ValidationTextBox', 'name' => 'SymconAdresse', 'caption' => ESPHomeHubText::t('Address of Symcon as seen by the device (empty = automatic: %s)', $auto === '' ? '?' : $auto)],
+                ['type' => 'Button', 'caption' => '🔊 Test announcement', 'onClick' => 'echo ESPH_Durchsage($id, ' . var_export(ESPHomeHubText::t('This is a test announcement from Symcon.'), true) . ');'],
+                ['type' => 'Label', 'caption' => 'Announcements from scripts: ESPH_Durchsage($id, \'Text\'). Voice commands are not supported yet: when the wake word is spoken, ESPHomeHub declines and the device signals an error.'],
+            ],
+        ];
     }
 
     private function formStatus(): array

@@ -37,6 +37,9 @@ trait ESPHomeHubFormular
         '0.5.0' => [
             '• 🌐 New: English user interface — ESPHomeHub follows the language of Symcon.',
         ],
+        '0.7.0' => [
+            '• 🗣️ New: voice assistant – wake word as a variable and announcements via Piper (ESPH_Durchsage), when the device has a voice assistant and no other program uses it.',
+        ],
         '0.6.0' => [
             '• ❄️ New for climate devices: fan, swing, preset and humidity as variables, whenever the device offers them.',
         ],

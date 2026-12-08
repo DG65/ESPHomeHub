@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 (08.12.2026)
+
+- Neu: Sprachassistent (Panel „🗣️ Sprachassistent“, nur bei Geräten mit Sprachassistent). Schalter „Sprachassistent dieses Geräts nutzen“, Standard aus, weil das Gerät ihn nur für ein Programm bedient (oft Home Assistant).
+- Neu: Variable **Aktivierungswort** mit den Wörtern des Geräts; Umstellen wird vom Gerät bestätigt.
+- Neu: Durchsagen `ESPH_Durchsage($id, 'Text')` über einen Piper-Dienst (Wyoming); das Gerät holt die WAV-Datei über einen WebHook (mit Schlüssel) und spielt sie ab. Knopf „Testdurchsage“.
+- Sprachbefehle gehen noch nicht: Anfragen des Geräts nach dem Aktivierungswort werden abgelehnt.
+- Geprüft byte-genau gegen aioesphomeapi und die Wyoming-Bibliothek, Sprachausgabe live gegen Piper, WebHook-Unterpfade live in Symcon; an einem echten Gerät mit Sprachassistent noch nicht.
+
 ## 0.6.0 (05.11.2026)
 
 - Klimageräte: neue Variablen **Lüfter**, **Schwenken** und **Voreinstellung** (vordefinierte und eigene Modi des Geräts) sowie **Ist-Feuchte** und **Soll-Feuchte**, jeweils nur, wenn das Gerät sie meldet. Werte werden erst nach Bestätigung durch das Gerät übernommen. Passt z. B. zur Mitsubishi-Komponente MitsubishiCN105ESPHome (Lüfterstufen, Schwenkmodi); deren Lamellenstellungen sind eigene Auswahl-Entitäten und gingen schon vorher.
