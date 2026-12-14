@@ -6,6 +6,7 @@ require_once __DIR__ . '/../libs/ESPHomeHubSitzung.php';
 require_once __DIR__ . '/../libs/ESPHomeHubEntitaeten.php';
 require_once __DIR__ . '/../libs/ESPHomeHubSprache.php';
 require_once __DIR__ . '/../libs/ESPHomeHubFormular.php';
+require_once __DIR__ . '/../libs/ESPHomeHubSuche.php';
 
 // ===========================================================================
 // ESPHomeHub Gerät — eine Instanz je ESPHome-Gerät (ESP32, ESP8266, …).
@@ -51,6 +52,7 @@ class ESPHomeHubGeraet extends IPSModule
     private const WACHE_S = 30;
     private const AUFBAU_MAX_S = 20;       // Handshake bis DeviceInfo, sonst neu verbinden
     private const STILLE_MAX_S = 150;      // Gerät pingt alle 60 s; nach 2,5 Pings ohne Lebenszeichen neu verbinden
+    private const SUCHE_ABSTAND_S = 300;   // Wiederfinden per mDNS höchstens alle 5 min, nur wenn die Verbindung scheitert
 
     public function Create()
     {
@@ -83,6 +85,9 @@ class ESPHomeHubGeraet extends IPSModule
         $this->RegisterAttributeInteger('Eltern', 0);
         $this->RegisterAttributeString('Sprache', '{}');
         $this->RegisterAttributeString('HookSchluessel', '');
+        // Nach einem Adresswechsel (neue DHCP-Adresse) per mDNS an der MAC wiedergefundene Adresse.
+        // Gilt nur, solange die eingetragene Adresse dieselbe ist; die Property Host schreibt das Modul nie.
+        $this->RegisterAttributeString('Wiedergefunden', '{}');
         $this->registerFormAttributes();
 
         $this->RequireParent(self::CLIENT_SOCKET);
@@ -124,6 +129,10 @@ class ESPHomeHubGeraet extends IPSModule
             $this->MaintainVariable('ErkannterText', ESPHomeHubText::t('Recognized text'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION], 3, true);
         }
 
+        if ($this->ziel() === $this->host()) {
+            $this->WriteAttributeString('Wiedergefunden', '{}');   // Adresse geändert: alte Fundadresse gilt nicht mehr
+        }
+
         $schluessel = trim($this->ReadPropertyString('Schluessel'));
         // Den Socket nur neu aufbauen, wenn sich Adresse, Port oder Schlüssel geändert haben. ApplyChanges
         // läuft auch bei jedem Symcon-Start und Modul-Update; ein Zwangs-Schließen/Öffnen ist dort unnötig.
@@ -134,7 +143,7 @@ class ESPHomeHubGeraet extends IPSModule
         $this->WriteAttributeString('Angewendet', $kennung);
         $eltern = $this->eltern();
         $elternAktiv = $eltern > 0 && IPS_GetInstance($eltern)['InstanceStatus'] === IS_ACTIVE
-            && IPS_GetProperty($eltern, 'Host') === $this->host() && (int)IPS_GetProperty($eltern, 'Port') === $this->ReadPropertyInteger('Port');
+            && IPS_GetProperty($eltern, 'Host') === $this->ziel() && (int)IPS_GetProperty($eltern, 'Port') === $this->ReadPropertyInteger('Port');
         $sitzung = ESPHomeHubSitzung::import($this->GetBuffer('Sitzung'));
         if ($this->host() !== '' && $unveraendert && $elternAktiv) {
             $this->SetTimerInterval('Wache', self::WACHE_S * 1000);
@@ -188,7 +197,7 @@ class ESPHomeHubGeraet extends IPSModule
                 $this->sitzungVerwerfen();
                 if ((int)($Data[0] ?? 0) >= IS_EBASE && !$this->ReadAttributeBoolean('Gesperrt') && $this->host() !== '') {
                     $this->SetStatus(self::STATUS_UNERREICHBAR);
-                    $this->verbindungMerken(['zustand' => 'getrennt', 'text' => ESPHomeHubText::t('Device not reachable.')]);
+                    $this->verbindungMerken(['zustand' => 'getrennt', 'text' => ESPHomeHubText::t('Device not reachable at %s. Has the address changed?', $this->ziel())]);
                 }
             }
         }
@@ -211,8 +220,11 @@ class ESPHomeHubGeraet extends IPSModule
         }
         $v = $this->verbindung();
         if (IPS_GetInstance($eltern)['InstanceStatus'] !== IS_ACTIVE) {
-            // Client Socket im Fehlerzustand: selbst neu anstoßen (Gerät war z. B. kurz offline).
-            $this->elternEinstellen(true, true);
+            // Client Socket im Fehlerzustand: erst schauen, ob das Gerät eine neue Adresse hat, sonst
+            // selbst neu anstoßen (Gerät war z. B. kurz offline).
+            if (!$this->wiederfinden()) {
+                $this->elternEinstellen(true, true);
+            }
             return;
         }
         $sitzung = $this->GetBuffer('Sitzung');
@@ -220,7 +232,9 @@ class ESPHomeHubGeraet extends IPSModule
         if ($sitzung === '' || ($v['zustand'] ?? '') !== 'verbunden') {
             if (time() - $seit > self::AUFBAU_MAX_S) {
                 $this->SendDebug('Wache', 'Sitzung kommt nicht zustande — verbinde neu', 0);
-                $this->elternEinstellen(true, true);
+                if (!$this->wiederfinden()) {
+                    $this->elternEinstellen(true, true);
+                }
             }
             return;
         }
@@ -241,7 +255,7 @@ class ESPHomeHubGeraet extends IPSModule
         $this->WriteAttributeBoolean('Gesperrt', false);
         $this->verbindungMerken(['zustand' => 'verbinde']);
         $this->elternEinstellen(true, true);
-        echo ESPHomeHubText::t('🔄 Reconnecting to %s … see panel "Device" for the result (reopen the form).', $this->host());
+        echo ESPHomeHubText::t('🔄 Reconnecting to %s … see panel "Device" for the result (reopen the form).', $this->ziel());
     }
 
     /** Geräteinfo als JSON (Name, MAC, ESPHome-Version, Modell …); leer, solange nie verbunden. */
@@ -475,7 +489,7 @@ class ESPHomeHubGeraet extends IPSModule
     public function GetConfigurationForParent()
     {
         return (string)json_encode([
-            'Host' => $this->host(),
+            'Host' => $this->ziel(),
             'Port' => $this->ReadPropertyInteger('Port'),
             'Open' => $this->host() !== '' && !$this->ReadAttributeBoolean('Gesperrt'),
         ]);
@@ -492,7 +506,7 @@ class ESPHomeHubGeraet extends IPSModule
         if ($eltern === 0 || IPS_GetInstance($eltern)['ModuleInfo']['ModuleID'] !== self::CLIENT_SOCKET) {
             return;
         }
-        $soll = ['Host' => $this->host(), 'Port' => $this->ReadPropertyInteger('Port'), 'Open' => $offen];
+        $soll = ['Host' => $this->ziel(), 'Port' => $this->ReadPropertyInteger('Port'), 'Open' => $offen];
         $anders = false;
         foreach ($soll as $k => $wert) {
             if (IPS_GetProperty($eltern, $k) != $wert) {
@@ -543,6 +557,52 @@ class ESPHomeHubGeraet extends IPSModule
     private function host(): string
     {
         return trim($this->ReadPropertyString('Host'));
+    }
+
+    /** Adresse, unter der verbunden wird: die eingetragene oder die nach einem Adresswechsel wiedergefundene. */
+    private function ziel(): string
+    {
+        $w = json_decode($this->ReadAttributeString('Wiedergefunden'), true) ?: [];
+        return ($w['fuer'] ?? null) === $this->host() && (string)($w['adresse'] ?? '') !== '' ? (string)$w['adresse'] : $this->host();
+    }
+
+    /**
+     * Gerät nach einem Adresswechsel per mDNS an seiner MAC wiederfinden (Muster AirPlay-Steuerung 0.14.0).
+     * Nur bei eingetragener IP-Adresse (ein Hostname löst sich selbst auf), höchstens alle 5 min und nur,
+     * wenn die MAC von einer früheren Verbindung bekannt ist. true = neue Adresse gefunden, Verbindung angestoßen.
+     */
+    private function wiederfinden(): bool
+    {
+        if (!filter_var($this->host(), FILTER_VALIDATE_IP)) {
+            return false;
+        }
+        if (time() - (int)$this->GetBuffer('LetzteSuche') < self::SUCHE_ABSTAND_S) {
+            return false;
+        }
+        $this->SetBuffer('LetzteSuche', (string)time());
+        $info = json_decode($this->ReadAttributeString('Geraet'), true) ?: [];
+        $mac = (string)($info['mac'] ?? '');
+        if ($mac === '') {
+            return false;
+        }
+        $g = ESPHomeHubSuche::nachMac($mac);
+        if ($g === null) {
+            $this->SendDebug('Suche', 'MAC ' . $mac . ' nicht per mDNS gefunden', 0);
+            return false;
+        }
+        if ($g['adresse'] === $this->ziel()) {
+            return false;   // Adresse stimmt, das Gerät ist nur gerade nicht erreichbar
+        }
+        if ($g['adresse'] === $this->host()) {
+            $this->WriteAttributeString('Wiedergefunden', '{}');   // wieder unter der eingetragenen Adresse
+        } else {
+            $this->WriteAttributeString('Wiedergefunden', (string)json_encode(['fuer' => $this->host(), 'adresse' => $g['adresse'], 'seit' => time()]));
+            $this->LogMessage(ESPHomeHubText::t('Device found under the new address %s (entered: %s). Tip: give the device a fixed address in the router.', $g['adresse'], $this->host()), KL_WARNING);
+        }
+        $this->SendDebug('Suche', 'MAC ' . $mac . ' unter ' . $g['adresse'] . ' gefunden', 0);
+        $this->verbindungMerken(['zustand' => 'verbinde', 'text' => '']);
+        $this->elternEinstellen(true, true);
+        return true;
     }
 
     private function verbindung(): array
@@ -810,6 +870,9 @@ class ESPHomeHubGeraet extends IPSModule
         $v = $this->verbindung();
         $g = json_decode($this->ReadAttributeString('Geraet'), true) ?: [];
         $items = [['type' => 'Label', 'caption' => $this->statuszeile($v)]];
+        if ($this->ziel() !== $this->host()) {
+            $items[] = ['type' => 'Label', 'caption' => ESPHomeHubText::t('⚠️ The device has a new address: %s (entered: %s). Give it a fixed address in the router, or enter the new address under "Connection".', $this->ziel(), $this->host())];
+        }
         if (($g['name'] ?? '') !== '') {
             $items[] = ['type' => 'Label', 'caption' => '📟 ' . ($g['anzeigename'] ?: $g['name']) . ' (' . $g['name'] . ')'
                 . ($g['hersteller'] !== '' ? ' · ' . $g['hersteller'] : '') . ' · ' . $g['modell']];
@@ -1161,7 +1224,7 @@ class ESPHomeHubGeraet extends IPSModule
         if (!function_exists('Sys_GetNetworkInfo')) {
             return '';
         }
-        $geraet = gethostbyname($this->host());
+        $geraet = gethostbyname($this->ziel());
         $kandidaten = [];
         foreach ((array)@Sys_GetNetworkInfo() as $n) {
             $ip = (string)($n['IP'] ?? '');

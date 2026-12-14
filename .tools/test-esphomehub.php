@@ -470,7 +470,7 @@ final class SimGeraet
     public string $clientInfo = '';
     public array $daten = [];
     private string $puffer = '';
-    public function oeffnen(string $host, int $port): bool { $this->offen = in_array($host, ['sim.local', '192.168.2.9'], true); return $this->offen; }
+    public function oeffnen(string $host, int $port): bool { $this->offen = in_array($host, ['sim.local', '192.168.2.9'], true) && !in_array($host, $GLOBALS['SIM_AUS'] ?? [], true); return $this->offen; }
     public function schliessen(): void { $this->offen = false; $this->puffer = ''; }
     public function senden(string $bytes): void
     {
@@ -645,6 +645,70 @@ pruefe(zustand()['status'] === 102 && zustand()['a']['Gesperrt'] === false, 'Üb
 $GLOBALS['Z'][10000]['p']['Host'] = 'weg.local';
 geraet()->ApplyChanges();
 pruefe(zustand()['status'] === 203, 'nicht erreichbar: Status 203');
+
+// Adresswechsel (0.9.0): neue DHCP-Adresse, Gerät per mDNS an der MAC wiederfinden, Property Host bleibt
+$formText = fn () => json_encode(json_decode(konsole(geraet()->GetConfigurationForm()), true), JSON_UNESCAPED_UNICODE);
+$GLOBALS['Z'][10000]['p']['Host'] = '192.168.2.40';
+$GLOBALS['Z'][10000]['b']['LetzteSuche'] = '';
+$GLOBALS['ZC'] = [['Name' => 'sim', 'Host' => 'sim.local.', 'Port' => 6053, 'IPv4' => ['192.168.2.9'], 'TXT' => ['friendly_name=Simulator Küche', 'mac=aabbcc000001']]];
+geraet()->ApplyChanges();
+pruefe(zustand()['status'] === 203 && str_contains((string)(json_decode(zustand()['a']['Verbindung'], true)['text'] ?? ''), 'Gerät unter 192.168.2.40 nicht erreichbar. Hat sich die Adresse geändert?'), 'nicht erreichbar: Meldung nennt Adresse und fragt nach Adresswechsel');
+$GLOBALS['LOG'] = [];
+$sim->empfangen = [];
+geraet()->Wache();
+pumpen();
+pruefe($GLOBALS['SOCKET']['Host'] === '192.168.2.9' && $sim->empfangen === [1, 9, 11, 20] && zustand()['status'] === 102, 'Wache findet das Gerät an der MAC unter der neuen Adresse und verbindet');
+pruefe(zustand()['p']['Host'] === '192.168.2.40', 'Property Host wird nicht geschrieben');
+pruefe(count(array_filter($GLOBALS['LOG'], fn ($l) => $l[0] === KL_WARNING && str_contains($l[1], 'neuen Adresse 192.168.2.9') && str_contains($l[1], 'feste Adresse'))) === 1, 'Protokoll nennt neue Adresse und empfiehlt feste Adresse');
+pruefe(str_contains($formText(), 'Das Gerät hat eine neue Adresse: 192.168.2.9 (eingetragen: 192.168.2.40)'), 'Formularzeile nennt die neue Adresse');
+geraet()->ApplyChanges();
+pruefe($GLOBALS['SOCKET']['Host'] === '192.168.2.9' && zustand()['status'] === 102, 'Übernehmen ohne Änderung behält die gefundene Adresse');
+
+// Erneut weg: innerhalb von 5 min keine zweite Suche
+$GLOBALS['ZC'][0]['IPv4'] = ['192.168.2.99'];
+$GLOBALS['SIM_AUS'] = ['192.168.2.9'];
+$GLOBALS['SOCKET']['status'] = 200;
+geraet()->Wache();
+pruefe($GLOBALS['SOCKET']['Host'] === '192.168.2.9', 'höchstens eine Suche je 5 min');
+$GLOBALS['Z'][10000]['b']['LetzteSuche'] = (string)(time() - 301);
+geraet()->Wache();
+pruefe($GLOBALS['SOCKET']['Host'] === '192.168.2.99', 'nach 5 min wird wieder gesucht');
+$GLOBALS['ZC'][0]['IPv4'] = ['192.168.2.9'];
+$GLOBALS['SIM_AUS'] = [];
+
+// Nutzer trägt die neue Adresse ein: Hinweis verschwindet
+$GLOBALS['Z'][10000]['p']['Host'] = '192.168.2.9';
+geraet()->ApplyChanges();
+pumpen();
+pruefe(zustand()['a']['Wiedergefunden'] === '{}' && $GLOBALS['SOCKET']['Host'] === '192.168.2.9' && zustand()['status'] === 102, 'neue Adresse eingetragen: Fundadresse verworfen, verbunden');
+pruefe(!str_contains($formText(), 'neue Adresse:'), 'Formularzeile verschwindet');
+
+// Gerät nicht im Netz: kein Wechsel, Fehlerstatus bleibt
+$GLOBALS['Z'][10000]['p']['Host'] = '192.168.2.41';
+$GLOBALS['Z'][10000]['b']['LetzteSuche'] = '';
+$GLOBALS['ZC'] = [];
+geraet()->ApplyChanges();
+geraet()->Wache();
+pruefe($GLOBALS['SOCKET']['Host'] === '192.168.2.41' && zustand()['status'] === 203, 'ohne Treffer: Adresse bleibt, Status 203');
+
+// Hostname eingetragen: keine Suche (der Name löst sich selbst auf)
+$GLOBALS['ZC'] = [['Name' => 'sim', 'Host' => 'sim.local.', 'Port' => 6053, 'IPv4' => ['192.168.2.9'], 'TXT' => ['mac=aabbcc000001']]];
+$GLOBALS['Z'][10000]['p']['Host'] = 'weg.local';
+$GLOBALS['Z'][10000]['b']['LetzteSuche'] = '';
+geraet()->ApplyChanges();
+geraet()->Wache();
+pruefe($GLOBALS['SOCKET']['Host'] === 'weg.local', 'Hostname: keine Suche nach der MAC');
+
+// MAC unbekannt (nie verbunden): keine Suche
+$geraetVorher = zustand()['a']['Geraet'];
+$GLOBALS['Z'][10000]['a']['Geraet'] = '{}';
+$GLOBALS['Z'][10000]['p']['Host'] = '192.168.2.42';
+$GLOBALS['Z'][10000]['b']['LetzteSuche'] = '';
+geraet()->ApplyChanges();
+geraet()->Wache();
+pruefe($GLOBALS['SOCKET']['Host'] === '192.168.2.42', 'ohne bekannte MAC: keine Suche');
+$GLOBALS['Z'][10000]['a']['Geraet'] = $geraetVorher;
+$GLOBALS['ZC'] = [];
 
 // Instanz heißt wie ihre Adresse (vom Konfigurator per Hand-Adresse angelegt) → nach dem Verbinden Anzeigename
 $GLOBALS['Z'][10000]['p']['Host'] = 'sim.local';

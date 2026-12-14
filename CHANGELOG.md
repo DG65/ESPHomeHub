@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 (14.12.2026)
+
+- Neu: Adresswechsel. Scheitert der Verbindungsaufbau, sucht die Geräte-Instanz ihr Gerät höchstens alle 5 Minuten per mDNS (DNS-SD-Instanz von Symcon, `_esphomelib._tcp`) an der MAC aus der letzten Verbindung und verbindet sich unter der gefundenen Adresse. Die Property „Adresse“ schreibt das Modul nicht; die gefundene Adresse liegt intern und gilt nur, solange die eingetragene Adresse gleich bleibt. Protokoll (Warnung) und Panel „Gerät“ nennen die neue Adresse und empfehlen eine feste Adresse im Router.
+- Nur bei eingetragener IP-Adresse; Hostnamen lösen sich selbst auf. Ohne Treffer bleibt Status 203 mit „Gerät unter … nicht erreichbar. Hat sich die Adresse geändert?“.
+- Anlass: Die FRITZ!Box hatte allen HomePods neue Adressen gegeben (Muster aus AirPlay-Steuerung 0.14.0).
+- Die mDNS-Suche teilen sich Konfigurator und Gerät (`libs/ESPHomeHubSuche.php`).
+- Geprüft im Prüfstand (simulierter Adresswechsel, Sperre 5 min, Hostname, unbekannte MAC); live nur das DNS-SD-Antwortformat, nicht mit einem echten Adresswechsel.
+
 ## 0.8.0 (08.12.2026)
 
 - Neu: Sprachbefehle. Nach dem Aktivierungswort nimmt ESPHomeHub die Aufnahme über die verschlüsselte Verbindung an, erkennt das Sprechende (Pegel, 0,8 s Stille, höchstens 15 s), lässt einen Whisper-Dienst (Wyoming) Text daraus machen und gibt ihn an ein auswählbares Skript (`$_IPS['TEXT']`). Die Ausgabe des Skripts wird über Piper als Antwort gesprochen. Neue Variable „Erkannter Text“.

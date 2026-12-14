@@ -87,6 +87,16 @@
 - **Nicht live mit einem echten ESPHome-Gerät im LAN geprüft:** im Heimnetz gibt es keins, das Host-Testgerät am Mac
   sendet sein mDNS nicht durch den VPN-Tunnel.
 
+## Adresswechsel (0.9.0)
+
+- Attribut `Wiedergefunden` `{fuer, adresse, seit}`; `ziel()` nimmt `adresse` nur, solange `fuer` === Property Host,
+  sonst Host. Socket, `GetConfigurationForParent`, Neuverbinden-Text und eigene-IP-Ermittlung nutzen `ziel()`.
+  Property Host wird nie geschrieben (Store-Regel). ApplyChanges verwirft eine veraltete Fundadresse.
+- `wiederfinden()` aus der Wache (Socket im Fehler oder Sitzung > 20 s nicht zustande): nur bei IP in Host, MAC aus
+  Attribut `Geraet`, Sperre 5 min über Puffer `LetzteSuche`, `ESPHomeHubSuche::nachMac()`.
+- Grenze: Übernimmt ein ANDERES ESPHome-Gerät ohne Schlüssel die alte IP, verbindet die Instanz mit diesem (mit Schlüssel
+  scheitert es am Schlüssel, Status 201). Kein MAC-Abgleich beim Verbinden, weil ein Hardwaretausch sonst blockiert.
+
 ## Formular: Aufbau (0.4.0, SUITE.md 3a)
 
 - Nur das ESPHome-Gerät (3 Fachpanels: `verbindung`, `geraet`, `entitaeten`); der Konfigurator hat 2 und

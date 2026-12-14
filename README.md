@@ -54,6 +54,13 @@ Die Suche läuft über mDNS und reicht nur im selben Netzsegment. Geräte hinter
 oder in Docker ohne Host-Netz trägt man im Konfigurator unter „Adressen von Hand" ein. Vorhandene
 Instanzen erkennt der Konfigurator an der MAC-Adresse, auch wenn sich die IP geändert hat.
 
+Bekommt ein Gerät eine neue IP-Adresse (z. B. weil der Router per DHCP neu verteilt hat), sucht die
+Geräte-Instanz es nach einem gescheiterten Verbindungsaufbau höchstens alle 5 Minuten per mDNS an seiner
+MAC-Adresse und verbindet sich unter der neuen Adresse. Die eingetragene Adresse bleibt unverändert;
+Protokoll und Panel „Gerät“ nennen die neue. Am besten vergibt man im Router eine feste Adresse oder trägt
+die neue ein. Das klappt, sobald die Instanz einmal verbunden war (sie kennt dann die MAC), und nur im
+selben Netzsegment. Wer einen Hostnamen wie `wohnzimmer.local` einträgt, braucht es nicht.
+
 Läuft Home Assistant parallel, darf das Gerät beide Verbindungen gleichzeitig halten.
 
 ## Entitäten

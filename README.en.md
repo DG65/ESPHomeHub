@@ -53,6 +53,13 @@ The search uses mDNS and only reaches the same network segment. Devices behind V
 VPN or in Docker without host network are entered in the configurator under "Manual addresses".
 The configurator recognises existing instances by their MAC address, even if the IP has changed.
 
+If a device gets a new IP address (e.g. because the router hands out DHCP addresses anew), the device
+instance searches for it by its MAC address via mDNS after a failed connection, at most every 5 minutes,
+and connects under the new address. The entered address stays unchanged; the log and the panel "Device"
+name the new one. Best give the device a fixed address in the router or enter the new one. This works once
+the instance has been connected (it then knows the MAC), and only within the same network segment. If you
+enter a host name such as `livingroom.local`, you do not need it.
+
 If Home Assistant runs in parallel, the device may hold both connections at the same time.
 
 ## Entities

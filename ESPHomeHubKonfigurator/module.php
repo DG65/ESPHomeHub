@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/ESPHomeHubFormular.php';
+require_once __DIR__ . '/../libs/ESPHomeHubSuche.php';
 
 // ===========================================================================
 // ESPHomeHub Konfigurator — findet ESPHome-Geräte im Netz und legt sie an.
@@ -34,7 +35,6 @@ class ESPHomeHubKonfigurator extends IPSModule
     private const DNSSD = '{780B2D48-916C-4D59-AD35-5A429B2355A5}';
     private const GERAET = '{796D9D82-B2F7-4F80-BAA7-8CC50237B2EF}';
     private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
-    private const DIENST = '_esphomelib._tcp';
 
     public function Create()
     {
@@ -76,34 +76,7 @@ class ESPHomeHubKonfigurator extends IPSModule
     /** @return array<string, array> je Gerät, Schlüssel = MAC (ohne Trenner) bzw. Adresse:Port */
     private function geraeteSuchen(): array
     {
-        $gefunden = [];
-        $dnssd = IPS_GetInstanceListByModuleID(self::DNSSD);
-        if (count($dnssd) > 0) {
-            $dienste = @ZC_QueryServiceType($dnssd[0], self::DIENST, '');
-            foreach (is_array($dienste) ? $dienste : [] as $d) {
-                $antwort = @ZC_QueryService($dnssd[0], (string)$d['Name'], (string)($d['Type'] ?? self::DIENST), (string)($d['Domain'] ?? 'local'));
-                $a = is_array($antwort) && isset($antwort[0]) ? $antwort[0] : null;
-                if ($a === null) {
-                    continue;
-                }
-                $txt = self::txt((array)($a['TXTRecords'] ?? []));
-                $mac = self::macNorm((string)($txt['mac'] ?? ''));
-                $g = [
-                    'name'        => (string)$d['Name'],
-                    'anzeigename' => (string)($txt['friendly_name'] ?? ''),
-                    'adresse'     => (string)($a['IPv4'][0] ?? rtrim((string)($a['Host'] ?? ''), '.')),
-                    'host'        => rtrim((string)($a['Host'] ?? ''), '.'),
-                    'port'        => (int)($a['Port'] ?? 6053),
-                    'mac'         => $mac,
-                    'version'     => (string)($txt['version'] ?? ''),
-                    'chip'        => trim((string)($txt['platform'] ?? '') . ' ' . (string)($txt['board'] ?? '')),
-                    'schluessel'  => isset($txt['api_encryption']),
-                    'projekt'     => trim((string)($txt['project_name'] ?? '') . ' ' . (string)($txt['project_version'] ?? '')),
-                    'quelle'      => 'mdns',
-                ];
-                $gefunden[$mac !== '' ? $mac : $g['adresse'] . ':' . $g['port']] = $g;
-            }
-        }
+        $gefunden = ESPHomeHubSuche::geraete();
         foreach (json_decode($this->ReadPropertyString('Adressen'), true) ?: [] as $z) {
             $adresse = trim((string)($z['Adresse'] ?? ''));
             if ($adresse === '') {
@@ -125,20 +98,9 @@ class ESPHomeHubKonfigurator extends IPSModule
         return $gefunden;
     }
 
-    /** TXT-Einträge „schluessel=wert" → Feld. */
-    private static function txt(array $eintraege): array
-    {
-        $out = [];
-        foreach ($eintraege as $e) {
-            $teile = explode('=', (string)$e, 2);
-            $out[strtolower($teile[0])] = $teile[1] ?? '';
-        }
-        return $out;
-    }
-
     private static function macNorm(string $mac): string
     {
-        return strtoupper((string)preg_replace('/[^0-9a-fA-F]/', '', $mac));
+        return ESPHomeHubSuche::macNorm($mac);
     }
 
     // ------------------------------------------------------------------ Formular

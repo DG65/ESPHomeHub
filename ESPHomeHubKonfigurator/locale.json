@@ -61,7 +61,6 @@
             "Dehumidify": "Entfeuchten",
             "Device": "Gerät",
             "Device not reachable, retrying": "Gerät nicht erreichbar, neuer Versuch läuft",
-            "Device not reachable.": "Gerät nicht erreichbar.",
             "Device offers an unknown encryption method": "Gerät bietet ein unbekanntes Verschlüsselungsverfahren an",
             "Device rejects the handshake: %s": "Gerät lehnt den Handshake ab: %s",
             "Diffuse": "Diffus",
@@ -295,7 +294,11 @@
             "🧡  About this module": "🧡  Über dieses Modul",
             "🧩  Entities": "🧩  Entitäten",
             "🧪 ESPHomeHub is new. Does your device work? Is something missing? Feel free to post in the ESPHomeHub thread in the Symcon forum — with ESPHome version and chip (ESP32, ESP8266 …) from the panel \"Device\".": "🧪 ESPHomeHub ist neu. Läuft dein Gerät? Fehlt etwas? Schreib es gern in den ESPHomeHub-Thread im Symcon-Forum — mit ESPHome-Version und Chip (ESP32, ESP8266 …) aus dem Panel „Gerät\".",
-            "🪟  Form: layout": "🪟  Formular: Aufbau"
+            "🪟  Form: layout": "🪟  Formular: Aufbau",
+            "Device not reachable at %s. Has the address changed?": "Gerät unter %s nicht erreichbar. Hat sich die Adresse geändert?",
+            "Device found under the new address %s (entered: %s). Tip: give the device a fixed address in the router.": "Gerät unter der neuen Adresse %s gefunden (eingetragen: %s). Tipp: im Router eine feste Adresse für das Gerät vergeben.",
+            "⚠️ The device has a new address: %s (entered: %s). Give it a fixed address in the router, or enter the new address under \"Connection\".": "⚠️ Das Gerät hat eine neue Adresse: %s (eingetragen: %s). Im Router eine feste Adresse vergeben oder die neue Adresse unter „Verbindung“ eintragen.",
+            "• 📍 New: if the device gets a new IP address (e.g. from the router), ESPHomeHub finds it again by its MAC and reconnects; log and form name the new address.": "• 📍 Neu: Bekommt das Gerät eine neue IP-Adresse (z. B. vom Router), findet ESPHomeHub es an seiner MAC wieder und verbindet sich neu; Protokoll und Formular nennen die neue Adresse."
         }
     }
 }
