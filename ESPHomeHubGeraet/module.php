@@ -1024,11 +1024,13 @@ class ESPHomeHubGeraet extends IPSModule
         if ($this->ReadPropertyBoolean('Sprachassistent')) {
             $audio = ($this->sprachFlags() & ESPHomeHubSprache::KANN_API_AUDIO) !== 0;
             if ($this->nachrichtSenden(ESPHomeHubSprache::ABO, ESPHomeHubSprache::abo(true, $audio))) {
+                $this->SendDebug('Sprache', 'Sprachassistent abonniert (Aufnahme über API: ' . ($audio ? 'ja' : 'nein') . ')', 0);
                 $this->sprachMerken(['abo' => true]);
                 $this->nachrichtSenden(ESPHomeHubSprache::KONFIG_ANFRAGE, '');
             }
         } elseif ($this->sprachStand()['abo'] ?? false) {
             $this->nachrichtSenden(ESPHomeHubSprache::ABO, ESPHomeHubSprache::abo(false));
+            $this->SendDebug('Sprache', 'Sprachassistent abgegeben', 0);
             $this->WriteAttributeString('Sprache', '{}');
         }
     }
@@ -1037,8 +1039,17 @@ class ESPHomeHubGeraet extends IPSModule
     {
         $this->sprachMerken(['woerter' => $k['woerter'], 'aktiv' => $k['aktiv'], 'max' => $k['max'], 'zuletzt' => time()]);
         $this->SendDebug('Sprache', 'Aktivierungswörter ' . json_encode($k, JSON_UNESCAPED_UNICODE), 0);
+        $gewarnt = (bool)($this->sprachStand()['gewarnt'] ?? false);
         if ($k['woerter'] === []) {
+            // Belegt meist ein anderes Programm (Home Assistant) den Sprachassistenten; einmal melden, bis wieder Wörter kommen.
+            if (!$gewarnt && $this->ReadPropertyBoolean('Sprachassistent')) {
+                $this->LogMessage(ESPHomeHubText::t('The device did not report any wake words. Probably another program (e.g. Home Assistant) already uses its voice assistant – the device serves only one. Disconnect it there and click "Reconnect".'), KL_WARNING);
+                $this->sprachMerken(['gewarnt' => true]);
+            }
             return;
+        }
+        if ($gewarnt) {
+            $this->sprachMerken(['gewarnt' => false]);
         }
         $optionen = [];
         foreach ($k['woerter'] as $id => $text) {

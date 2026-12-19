@@ -143,7 +143,9 @@ ESPH_Neuverbinden($id);
 
 Für Geräte mit ESPHome-Sprachassistent (z. B. ReSpeaker, Voice PE) erscheint im ESPHome-Gerät das
 Panel „🗣️ Sprachassistent“. Wichtig: Ein Gerät bedient seinen Sprachassistenten nur für **ein**
-Programm. Läuft Home Assistant parallel und nutzt ihn, den Schalter aus lassen.
+Programm. Läuft Home Assistant parallel und nutzt ihn, den Schalter aus lassen. Ist der Schalter an
+und meldet das Gerät keine Aktivierungswörter, ist er meist schon vergeben: Dann steht eine Warnung
+im Meldungsfenster. Das Gerät in Home Assistant trennen und „🔄 Neu verbinden“ klicken.
 
 - **Sprachassistent dieses Geräts nutzen** (Standard aus): ESPHomeHub übernimmt ihn. Die Variable
   **Aktivierungswort** zeigt die Wörter, die das Gerät kennt, und stellt das aktive um.

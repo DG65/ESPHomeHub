@@ -144,7 +144,9 @@ Function names, idents and JSON keys are German and stay the same in every langu
 
 For devices with an ESPHome voice assistant (e.g. ReSpeaker, Voice PE) the ESPHome device shows the
 panel "🗣️ Voice assistant". Important: a device serves its voice assistant to **one** program only.
-If Home Assistant runs in parallel and uses it, leave the switch off.
+If Home Assistant runs in parallel and uses it, leave the switch off. If the switch is on and the
+device reports no wake words, it is usually taken already: a warning appears in the message log.
+Disconnect the device in Home Assistant and click "🔄 Reconnect".
 
 - **Use the voice assistant of this device** (default off): ESPHomeHub takes it over. The variable
   **Wake word** (ident `Aktivierungswort`) shows the words the device knows and switches the active one.

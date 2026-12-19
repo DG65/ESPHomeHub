@@ -943,12 +943,27 @@ $GLOBALS['Z'][10000]['p']['BefehlSkript'] = 0;
 
 // Gerät meldet keine Wörter (Assistent belegt durch HA)
 $GLOBALS['SIM_KONFIG'] = 'konfig_leer';
-geraet()->RequestAction('Aktivierungswort', 'hey_jarvis');
+$GLOBALS['LOG'] = [];
+$GLOBALS['DEBUG'] = [];
+geraet()->Neuverbinden();
 pumpen();
 $formS = json_decode(konsole(geraet()->GetConfigurationForm()), true);
 $capsS = [];
 array_walk_recursive($formS, function ($v, $k) use (&$capsS) { if ($k === 'caption') { $capsS[] = $v; } });
-pruefe((bool)array_filter($capsS, fn ($c) => str_contains($c, 'anderes Programm')), 'keine Wörter gemeldet: Hinweis auf anderes Programm im Panel');
+pruefe((bool)array_filter($capsS, fn ($c) => str_contains($c, 'keine Aktivierungswörter gemeldet')), 'keine Wörter gemeldet: Hinweis auf anderes Programm im Panel');
+$warnungen = fn () => count(array_filter($GLOBALS['LOG'], fn ($l) => $l[0] === KL_WARNING && str_contains((string)$l[1], 'keine Aktivierungswörter')));
+pruefe($warnungen() === 1, 'keine Wörter gemeldet: Warnung im Meldungsfenster (Home Assistant, Neu verbinden)');
+$GLOBALS['SIM_KONFIG'] = 'konfig_leer';
+geraet()->Neuverbinden();
+pumpen();
+pruefe($warnungen() === 1 && str_contains(implode("\n", $GLOBALS['DEBUG'] ?? []), 'Sprachassistent abonniert'), 'erneut leer nach Neu verbinden: keine zweite Warnung; Abo im Debug');
+$GLOBALS['SIM_KONFIG'] = 'konfig_nabu';
+geraet()->Neuverbinden();
+pumpen();
+$GLOBALS['SIM_KONFIG'] = 'konfig_leer';
+geraet()->Neuverbinden();
+pumpen();
+pruefe($warnungen() === 2, 'nach gemeldeten Wörtern wieder leer: erneute Warnung');
 // wieder ausschalten: Abo abgeben, WebHook weg
 $GLOBALS['Z'][10000]['p']['Sprachassistent'] = false;
 $sim->empfangen = [];

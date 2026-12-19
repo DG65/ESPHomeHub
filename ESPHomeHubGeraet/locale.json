@@ -259,6 +259,7 @@
             "⚠️ No DNS-SD instance found — the network search needs it (core instances). Manual addresses still work.": "⚠️ Keine DNS-SD-Instanz gefunden — die Suche im Netz braucht sie (Kerninstanzen). Adressen von Hand gehen trotzdem.",
             "⚠️ Not supported yet and therefore skipped: %s.": "⚠️ Noch nicht unterstützt und deshalb übergangen: %s.",
             "⚠️ The device did not report any wake words. Either it has none, or another program (e.g. Home Assistant) already uses its voice assistant – the device serves only one.": "⚠️ Das Gerät hat keine Aktivierungswörter gemeldet. Entweder hat es keine, oder ein anderes Programm (z. B. Home Assistant) nutzt seinen Sprachassistenten schon – das Gerät bedient nur eines.",
+            "The device did not report any wake words. Probably another program (e.g. Home Assistant) already uses its voice assistant – the device serves only one. Disconnect it there and click \"Reconnect\".": "Das Gerät hat keine Aktivierungswörter gemeldet. Vermutlich nutzt ein anderes Programm (z. B. Home Assistant) seinen Sprachassistenten schon – das Gerät bedient nur eines. Dort trennen und auf „Neu verbinden“ klicken.",
             "⛔ Enter the address of the Piper service first.": "⛔ Erst die Adresse des Piper-Dienstes eintragen.",
             "⛔ First enter an IP address or host name and apply.": "⛔ Erst eine IP-Adresse oder einen Hostnamen eintragen und übernehmen.",
             "⛔ No text given.": "⛔ Kein Text angegeben.",

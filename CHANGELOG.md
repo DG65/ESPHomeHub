@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1 (19.12.2026)
+
+- Meldet das Gerät bei eingeschaltetem Sprachassistenten keine Aktivierungswörter (meist, weil Home Assistant ihn schon belegt), steht jetzt eine Warnung im Meldungsfenster – einmal, bis das Gerät wieder Wörter meldet. Bisher stand der Hinweis nur im Panel „Sprachassistent“.
+- Debug-Ausgabe zeigt jetzt, wann der Sprachassistent abonniert bzw. abgegeben wird.
+- Anlass: Forum (n1ck1355), Gerät leuchtete nach dem Aktivierungswort nur kurz rot, weil eine vergessene Home-Assistant-Instanz verbunden war.
+- Prüfstand: Die alte Prüfung „keine Wörter gemeldet“ löste den leeren Fall gar nicht aus (bestand nur über einen anderen Formulartext); korrigiert.
+
 ## 0.9.0 (14.12.2026)
 
 - Neu: Adresswechsel. Scheitert der Verbindungsaufbau, sucht die Geräte-Instanz ihr Gerät höchstens alle 5 Minuten per mDNS (DNS-SD-Instanz von Symcon, `_esphomelib._tcp`) an der MAC aus der letzten Verbindung und verbindet sich unter der gefundenen Adresse. Die Property „Adresse“ schreibt das Modul nicht; die gefundene Adresse liegt intern und gilt nur, solange die eingetragene Adresse gleich bleibt. Protokoll (Warnung) und Panel „Gerät“ nennen die neue Adresse und empfehlen eine feste Adresse im Router.
