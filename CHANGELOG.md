@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 (31.12.2026)
+
+- Neu ab Symcon 9.1: Einrichtungsassistent für den Sprachassistenten (Knopf im Panel „Sprachassistent“). Vier Seiten: Gerät (mit Hinweis auf Home Assistant), Piper, Whisper, Zusammenfassung. „Weiter“ fragt den Dienst per Wyoming `describe`, ohne Sprache zu erzeugen: nicht erreichbar, vertauschte Dienste, kein Wyoming-Dienst und unbekannte Stimmen werden gemeldet. „Ohne Test weiter“ überspringt den Test, leere Adressen sind erlaubt.
+- Der Assistent speichert nichts selbst, er füllt das Formular; es gilt erst nach „Änderungen übernehmen“. Er öffnet sich nie von selbst. Die Mindestversion bleibt Symcon 9.0, dort fehlt nur der Knopf.
+- Geprüft im Prüfstand (Seitenskripte wie in der Konsole ausgeführt), der Piper-Test an einem echten Piper, das Whisper-Antwortformat gegen die offizielle Wyoming-Bibliothek.
+
 ## 0.9.2 (30.12.2026)
 
 - Behoben: Auswahlen mit Zahlen als Text (z. B. „1“, „2“, „3“) sowie eigene Lüfterstufen und Voreinstellungen von Klimageräten mit Zahlennamen. Der Wert stand als Ganzzahl in der Darstellung einer Text-Variablen; Symcon 10.0 lehnt sie dann ab („Der Parameter OPTIONS.Value hat einen falschen Typ“). Vorhandene Variablen werden beim nächsten Verbinden berichtigt.

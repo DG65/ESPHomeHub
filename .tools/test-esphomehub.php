@@ -138,6 +138,8 @@ class IPSModule
 }
 
 function IPS_GetKernelRunlevel() { return KR_READY; }
+$GLOBALS['SYMCON'] = '9.0';
+function IPS_GetKernelVersion() { return $GLOBALS['SYMCON']; }
 $GLOBALS['NAME'] = 'Wohnzimmer';
 $GLOBALS['VERBUNDEN_MIT'] = 20000;
 function IPS_GetName($id) { return $id === 20000 ? $GLOBALS['SOCKET']['name'] : $GLOBALS['NAME']; }
@@ -940,6 +942,113 @@ pruefe(count($sim->empfangen) === 2 && ESPHomeHubProtokoll::zahl(ESPHomeHubProto
 ESPHomeHubSprache::$verbindung = null;
 $GLOBALS['Z'][10000]['p']['WhisperAdresse'] = '';
 $GLOBALS['Z'][10000]['p']['BefehlSkript'] = 0;
+
+// ---- Einrichtungsassistent (0.10.0, ab Symcon 9.1)
+$popup = function (): ?array {
+    foreach (json_decode(geraet()->GetConfigurationForm(), true)['elements'] as $el) {
+        if (($el['name'] ?? '') === 'WizardPopup') {
+            return $el;
+        }
+    }
+    return null;
+};
+$knopf = fn () => str_contains(geraet()->GetConfigurationForm(), '"visible":true,"caption":"\ud83e\uddd9 Setup assistant (Piper, Whisper)"');
+pruefe($popup() === null && !$knopf(), 'Assistent: unter Symcon 9.0 weder Popup noch Knopf');
+$GLOBALS['SYMCON'] = '9.1';
+$w = $popup();
+pruefe($w !== null && $w['visible'] === false && $knopf(), 'Assistent: ab 9.1 vorhanden, öffnet sich nicht von selbst');
+$GLOBALS['SYMCON'] = '10.0';
+$seiten = array_column($popup()['popup']['pages'], null, 'name');
+pruefe(array_keys($seiten) === ['geraet', 'piper', 'whisper', 'fertig'] && $seiten['fertig']['nextPage'] === -1 && $popup()['popup']['initialPage'] === 'geraet', 'Assistent: vier Seiten in fester Folge (auch 10.0)');
+// Seitenskripte: nur Funktionen des Moduls, genaue Parameterzahl, nur Variablen der eigenen Seite
+$skriptFehler = [];
+$beschriftungen = [];
+foreach ($seiten as $name => $seite) {
+    $felder = array_filter(array_column($seite['items'], 'name'));
+    foreach ($seite['items'] as $it) {
+        $beschriftungen[] = $it['caption'];
+        if ($it['type'] !== 'Label' && mb_strlen($it['caption']) > 45) {
+            $skriptFehler[] = 'zu lang: ' . $it['caption'];
+        }
+    }
+    $beschriftungen[] = $seite['caption'];
+    foreach (['validate', 'onConfirm', 'onUndo'] as $art) {
+        $code = $seite[$art] ?? '';
+        if ($code === '') {
+            continue;
+        }
+        preg_match_all('/\$(\w+)/', $code, $vars);
+        if (array_diff($vars[1], array_merge(['id'], $felder)) !== []) {
+            $skriptFehler[] = "$name/$art: fremde Variable";
+        }
+        preg_match('/ESPH_(\w+)\((.*)\);$/s', $code, $ruf);
+        $anzahl = count(array_filter(token_get_all('<?php f(' . $ruf[2] . ');'), function ($tk) { static $tiefe = 0; if (in_array($tk, ['(', '['], true)) { $tiefe++; } if (in_array($tk, [')', ']'], true)) { $tiefe--; } return $tk === ',' && $tiefe === 1; })) + 1;
+        $soll = (new ReflectionMethod('ESPHomeHubGeraet', $ruf[1]))->getNumberOfParameters() + 1;
+        if ($anzahl !== $soll) {
+            $skriptFehler[] = "$name/$art: $anzahl statt $soll Parameter";
+        }
+    }
+}
+pruefe($skriptFehler === [], 'Assistent: Seitenskripte und Beschriftungen in Ordnung ' . implode(' | ', $skriptFehler));
+$ohneDe = array_filter($beschriftungen, fn ($c) => $c !== '' && !isset($GLOBALS['LOCALE_DE'][$c]) && !in_array($c, $GLOBALS['LOCALE_DE'], true) && !preg_match('/Verbunden|holt den Ton/', $c));
+pruefe($ohneDe === [], 'Assistent: jede Beschriftung übersetzbar ' . implode(' | ', $ohneDe));
+// Skripte wie die Konsole ausführen: Felder der Seite als Variablen, ESPH_* an ein neues Modulobjekt
+function ESPH_WizardPruefen($id, $s, $d) { return geraet()->WizardPruefen($s, $d); }
+function ESPH_WizardMerken($id, $s, $d) { geraet()->WizardMerken($s, $d); }
+function ESPH_WizardZurueck($id, $s) { geraet()->WizardZurueck($s); }
+function ESPH_WizardUebernehmen($id) { return geraet()->WizardUebernehmen(); }
+$fuehre = function (string $seite, string $art, array $felder = []) use ($seiten) {
+    $werte = array_column($seiten[$seite]['items'], 'value', 'name');
+    return (function (string $__code, array $__f) { $id = 10000; extract($__f); ob_start(); $r = eval($__code); return $r ?? ob_get_clean(); })($seiten[$seite][$art], $felder + $werte);
+};
+$info = fn (array $i) => ESPHomeHubSprache::wyomingEreignis('info', $i + ['asr' => [], 'tts' => []]);
+$piperInfo = $info(['tts' => [['name' => 'piper', 'voices' => array_map(fn ($v) => ['name' => $v], ['ar_JO-kareem-low', 'de_DE-thorsten-high', 'de_DE-kerstin-low'])]]]);
+$whisperInfo = $info(['asr' => [['name' => 'whisper', 'models' => [['name' => 'base-int8']]]]]);
+$fragen = [];
+$netz = function (string $h, int $p, string $anfrage) use (&$fragen, $piperInfo, $whisperInfo) {
+    $fragen[] = [$h, $p, $anfrage];
+    if ($h === '10.0.0.99') {
+        throw new RuntimeException("$h:$p ist nicht erreichbar.");
+    }
+    if ($p === 22) {
+        $ssh = "SSH-2.0-OpenSSH\r\n";
+        ESPHomeHubSprache::wyomingLesen($ssh);
+    }
+    return $p === 10300 ? $whisperInfo : $piperInfo;
+};
+ESPHomeHubSprache::$verbindung = $netz;
+$props = zustand()['p'];
+geraet()->WizardOeffnen();
+pruefe($GLOBALS['FORMFELD']['WizardPopup'] === ['popup.initialPage' => 'geraet', 'visible' => true] && zustand()['a']['WizardEntwurf'] === '{}', 'Assistent: Knopf öffnet Seite 1 mit leerem Entwurf');
+pruefe(str_starts_with(geraet()->WizardUebernehmen(), '⚠️') && !isset($GLOBALS['FORMFELD']['Sprachassistent']), 'Assistent: ohne Eingaben wird nichts übernommen');
+pruefe(str_contains($fuehre('piper', 'validate', ['WizPiper' => '10.0.0.99']), 'nicht erreichbar'), 'Piper nicht erreichbar: bleibt auf der Seite');
+pruefe($fuehre('piper', 'validate', ['WizPiper' => '10.0.0.99', 'WizPiperOhne' => true]) === '', '„Ohne Test weiter": trotzdem weiter');
+$n = count($fragen);
+pruefe($fuehre('piper', 'validate', ['WizPiper' => '']) === '' && count($fragen) === $n, 'leere Piper-Adresse: erlaubt, keine Verbindung');
+$m = $fuehre('piper', 'validate', ['WizPiper' => '192.168.2.7', 'WizStimme' => 'de_DE-thorstn-high']);
+pruefe(str_contains($m, 'kennt die Stimme') && str_contains($m, 'de_DE-thorsten-high, de_DE-kerstin-low') && !str_contains($m, 'ar_JO'), 'unbekannte Stimme: Meldung nennt Stimmen derselben Sprache');
+pruefe(str_contains($fuehre('piper', 'validate', ['WizPiper' => '192.168.2.7:10300']), 'vertauscht'), 'Whisper statt Piper eingetragen: erkannt');
+pruefe(str_contains($fuehre('piper', 'validate', ['WizPiper' => '192.168.2.7:22']), 'nicht wie ein Wyoming-Dienst'), 'kein Wyoming-Dienst: erkannt');
+pruefe($fuehre('piper', 'validate', ['WizPiper' => ' 192.168.2.7 ', 'WizStimme' => 'de_DE-thorsten-high']) === '' && end($fragen) === ['192.168.2.7', 10200, "{\"type\":\"describe\"}\n"], 'Piper-Test: describe an Standardport 10200');
+$fuehre('piper', 'onConfirm', ['WizPiper' => ' 192.168.2.7 ', 'WizStimme' => 'de_DE-thorsten-high', 'WizSymcon' => '']);
+pruefe($fuehre('whisper', 'validate', ['WizWhisper' => '', 'WizCode' => 'deutsch!']) !== '' && $fuehre('whisper', 'validate', ['WizWhisper' => '', 'WizCode' => '']) === '', 'Sprache als Kürzel oder leer');
+$GLOBALS['FORMFELD'] = [];
+$fuehre('piper', 'onUndo');
+pruefe($GLOBALS['FORMFELD'] === ['WizPiper' => ['value' => '192.168.2.7'], 'WizStimme' => ['value' => 'de_DE-thorsten-high'], 'WizSymcon' => ['value' => '']], 'Zurück: Eingaben wieder eingesetzt');
+pruefe($fuehre('whisper', 'validate', ['WizWhisper' => '192.168.2.7:10300', 'WizCode' => 'de']) === '', 'Whisper-Test in Ordnung');
+$fuehre('whisper', 'onConfirm', ['WizWhisper' => '192.168.2.7:10300', 'WizCode' => 'de']);
+$z = $GLOBALS['FORMFELD']['WizZusammenfassung']['caption'];
+pruefe($z === "🔊 Piper 192.168.2.7 · ✅ Piper antwortet (3 Stimmen)\nStimme: de_DE-thorsten-high\n🎙️ Whisper 192.168.2.7:10300 · ✅ Whisper antwortet (Modell base-int8)\nSprache: de", 'Zusammenfassung: ' . $z);
+$fuehre('whisper', 'validate', ['WizWhisper' => '10.0.0.99', 'WizWhisperOhne' => true]);
+$fuehre('whisper', 'onConfirm', ['WizWhisper' => '10.0.0.99']);
+pruefe(str_contains($GLOBALS['FORMFELD']['WizZusammenfassung']['caption'], '10.0.0.99 · ⚠️ nicht geprüft'), 'Zusammenfassung nennt übersprungene Tests');
+$GLOBALS['FORMFELD'] = [];
+$r = $fuehre('fertig', 'onConfirm');
+pruefe(str_starts_with($r, '✅') && $GLOBALS['FORMFELD'] === ['Sprachassistent' => ['value' => true], 'PiperAdresse' => ['value' => '192.168.2.7'], 'PiperStimme' => ['value' => 'de_DE-thorsten-high'],
+    'SymconAdresse' => ['value' => ''], 'WhisperAdresse' => ['value' => '10.0.0.99'], 'Sprachcode' => ['value' => 'de']], 'OK: genau diese Formularfelder gefüllt');
+pruefe(zustand()['p'] === $props && zustand()['a']['WizardEntwurf'] === '{}', 'Einstellungen unverändert, Entwurf geleert');
+ESPHomeHubSprache::$verbindung = null;
+$GLOBALS['SYMCON'] = '9.0';
 
 // Gerät meldet keine Wörter (Assistent belegt durch HA)
 $GLOBALS['SIM_KONFIG'] = 'konfig_leer';

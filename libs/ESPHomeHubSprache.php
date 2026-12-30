@@ -238,7 +238,7 @@ final class ESPHomeHubSprache
         while (($nl = strpos($puffer, "\n")) !== false) {
             $kopf = json_decode(substr($puffer, 0, $nl), true);
             if (!is_array($kopf) || !isset($kopf['type'])) {
-                throw new RuntimeException(ESPHomeHubText::t('Wyoming: unreadable event'));
+                throw new UnexpectedValueException(ESPHomeHubText::t('Wyoming: unreadable event'));   // ist eine RuntimeException
             }
             $dl = (int)($kopf['data_length'] ?? 0);
             $pl = (int)($kopf['payload_length'] ?? 0);
@@ -286,6 +286,40 @@ final class ESPHomeHubSprache
             throw new RuntimeException(ESPHomeHubText::t('Piper did not return any audio.'));
         }
         return ['rate' => $format[0], 'breite' => $format[1], 'kanaele' => $format[2], 'pcm' => $pcm];
+    }
+
+    /**
+     * Dienst nach seinen Fähigkeiten fragen (Wyoming describe → info), ohne etwas zu erzeugen.
+     * @param string $art 'tts' (Piper: Namen der Stimmen) oder 'asr' (Whisper: Namen der Modelle)
+     * @return string[]
+     * @throws RuntimeException nicht erreichbar, kein Wyoming oder der falsche Dienst
+     */
+    public static function beschreiben(string $adresse, string $art, float $frist = 5.0): array
+    {
+        [$dienst, $standard, $liste] = $art === 'tts' ? ['Piper', 10200, 'voices'] : ['Whisper', 10300, 'models'];
+        [$host, $port] = self::adresse($adresse, $standard);
+        try {
+            $puffer = self::austausch($host, $port, self::wyomingEreignis('describe'), $frist, ['info', 'error'], $dienst);
+        } catch (UnexpectedValueException $ex) {
+            $puffer = '';   // antwortet, aber nicht mit Wyoming (z. B. SSH oder eine Webseite)
+        }
+        foreach (self::wyomingLesen($puffer) as $e) {
+            if ($e['typ'] !== 'info') {
+                continue;
+            }
+            $programme = (array)($e['daten'][$art] ?? []);
+            if ($programme === []) {
+                throw new RuntimeException(ESPHomeHubText::t('A service answers at %s, but it is not %s. Are the addresses mixed up?', $host . ':' . $port, $dienst));
+            }
+            $namen = [];
+            foreach ($programme as $p) {
+                foreach ((array)($p[$liste] ?? []) as $eintrag) {
+                    $namen[] = (string)($eintrag['name'] ?? '');
+                }
+            }
+            return array_values(array_unique(array_filter($namen, fn ($n) => $n !== '')));
+        }
+        throw new RuntimeException(ESPHomeHubText::t('%s at %s does not answer like a Wyoming service.', $dienst, $host . ':' . $port));
     }
 
     /** RIFF/WAVE mit PCM-Daten. */

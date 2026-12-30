@@ -37,6 +37,9 @@ trait ESPHomeHubFormular
         '0.5.0' => [
             '• 🌐 New: English user interface — ESPHomeHub follows the language of Symcon.',
         ],
+        '0.10.0' => [
+            '• 🧙 New from Symcon 9.1: setup assistant for the voice assistant – guides you through Piper and Whisper in four steps, tests the connection and fills in the form (button in the panel "Voice assistant").',
+        ],
         '0.9.0' => [
             '• 📍 New: if the device gets a new IP address (e.g. from the router), ESPHomeHub finds it again by its MAC and reconnects; log and form name the new address.',
         ],

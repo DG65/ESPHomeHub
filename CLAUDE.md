@@ -87,6 +87,13 @@
 - **Nicht live mit einem echten ESPHome-Gerät im LAN geprüft:** im Heimnetz gibt es keins, das Host-Testgerät am Mac
   sendet sein mDNS nicht durch den VPN-Tunnel.
 
+## Einrichtungsassistent Sprachassistent (0.10.0)
+
+- `libs/ESPHomeHubAssistent.php` (Trait im Gerätemodul), nur ab Symcon 9.1, Regeln in SUITE.md „Einrichtungsassistent“.
+  PopupAlert unter `elements` (Muster WarnHub), öffnet sich nie von selbst. Schreibt nur einfache Formularfelder.
+- Test per `ESPHomeHubSprache::beschreiben()` (Wyoming `describe`). Entwurf im Attribut `WizardEntwurf`.
+- `ESPH_Wizard*` sind fürs Formular da, kein Vertrag. Das Skript bleibt bewusst im Formular (SelectScript nicht per UpdateFormField).
+
 ## Adresswechsel (0.9.0)
 
 - Attribut `Wiedergefunden` `{fuer, adresse, seit}`; `ziel()` nimmt `adresse` nur, solange `fuer` === Property Host,

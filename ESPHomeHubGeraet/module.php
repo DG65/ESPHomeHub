@@ -7,6 +7,7 @@ require_once __DIR__ . '/../libs/ESPHomeHubEntitaeten.php';
 require_once __DIR__ . '/../libs/ESPHomeHubSprache.php';
 require_once __DIR__ . '/../libs/ESPHomeHubFormular.php';
 require_once __DIR__ . '/../libs/ESPHomeHubSuche.php';
+require_once __DIR__ . '/../libs/ESPHomeHubAssistent.php';
 
 // ===========================================================================
 // ESPHomeHub Gerät — eine Instanz je ESPHome-Gerät (ESP32, ESP8266, …).
@@ -31,6 +32,7 @@ require_once __DIR__ . '/../libs/ESPHomeHubSuche.php';
 class ESPHomeHubGeraet extends IPSModule
 {
     use ESPHomeHubFormular;
+    use ESPHomeHubAssistent;
 
     public function __construct($InstanceID)
     {
@@ -88,6 +90,7 @@ class ESPHomeHubGeraet extends IPSModule
         // Nach einem Adresswechsel (neue DHCP-Adresse) per mDNS an der MAC wiedergefundene Adresse.
         // Gilt nur, solange die eingetragene Adresse dieselbe ist; die Property Host schreibt das Modul nie.
         $this->RegisterAttributeString('Wiedergefunden', '{}');
+        $this->RegisterAttributeString('WizardEntwurf', '{}');   // Eingaben des Einrichtungsassistenten bis „OK"
         $this->registerFormAttributes();
 
         $this->RequireParent(self::CLIENT_SOCKET);
@@ -828,7 +831,14 @@ class ESPHomeHubGeraet extends IPSModule
 
     public function GetConfigurationForm()
     {
-        return $this->esphomehubFormular($this->fachpanels(), [], $this->formStatus());
+        $panels = $this->fachpanels();
+        $form = $this->esphomehubFormular($panels, [], $this->formStatus());
+        if (!isset($panels['sprache']) || !$this->wizardVerfuegbar()) {
+            return $form;
+        }
+        $f = json_decode($form, true);
+        $f['elements'][] = $this->wizardFormular();
+        return (string)json_encode($f);
     }
 
     /** Setzt Aufklapp-Zustand und Reihenfolge der Fachpanels im offenen Formular auf den Standard (gilt nach „Übernehmen"). */
@@ -1352,6 +1362,7 @@ class ESPHomeHubGeraet extends IPSModule
             'type' => 'ExpansionPanel', 'expanded' => false, 'caption' => '🗣️  Voice assistant',
             'items' => [
                 ['type' => 'Label', 'caption' => $kann === [] ? 'The device reports a voice assistant.' : ESPHomeHubText::t('The device reports a voice assistant with: %s.', implode(', ', $kann))],
+                ['type' => 'Button', 'visible' => $this->wizardVerfuegbar(), 'caption' => '🧙 Setup assistant (Piper, Whisper)', 'onClick' => 'ESPH_WizardOeffnen($id);'],
                 ['type' => 'CheckBox', 'name' => 'Sprachassistent', 'caption' => 'Use the voice assistant of this device (the device serves only one program: leave this off if Home Assistant uses it)'],
                 ['type' => 'Label', 'caption' => $zustand],
                 ['type' => 'ValidationTextBox', 'name' => 'PiperAdresse', 'caption' => 'Piper service (Wyoming) for announcements, e.g. 192.168.1.10:10200'],

@@ -148,6 +148,10 @@ If Home Assistant runs in parallel and uses it, leave the switch off. If the swi
 device reports no wake words, it is usually taken already: a warning appears in the message log.
 Disconnect the device in Home Assistant and click "🔄 Reconnect".
 
+From Symcon 9.1 the button **🧙 Setup assistant (Piper, Whisper)** helps: it guides you through the settings
+in four steps, tests the connection to Piper and Whisper and fills in the form. Nothing is saved until you
+click "Apply changes". Afterwards select the script for voice commands in the panel.
+
 - **Use the voice assistant of this device** (default off): ESPHomeHub takes it over. The variable
   **Wake word** (ident `Aktivierungswort`) shows the words the device knows and switches the active one.
 - **Announcements**: text is turned into speech by a [Piper](https://github.com/rhasspy/wyoming-piper)

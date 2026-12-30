@@ -147,6 +147,10 @@ Programm. Läuft Home Assistant parallel und nutzt ihn, den Schalter aus lassen.
 und meldet das Gerät keine Aktivierungswörter, ist er meist schon vergeben: Dann steht eine Warnung
 im Meldungsfenster. Das Gerät in Home Assistant trennen und „🔄 Neu verbinden“ klicken.
 
+Ab Symcon 9.1 hilft der Knopf **🧙 Einrichtungsassistent (Piper, Whisper)**: Er führt in vier Schritten
+durch die Einstellungen, prüft dabei die Verbindung zu Piper und Whisper und füllt das Formular aus.
+Gespeichert wird erst mit „Änderungen übernehmen“. Das Skript für Sprachbefehle danach im Panel wählen.
+
 - **Sprachassistent dieses Geräts nutzen** (Standard aus): ESPHomeHub übernimmt ihn. Die Variable
   **Aktivierungswort** zeigt die Wörter, die das Gerät kennt, und stellt das aktive um.
 - **Durchsagen**: Text wird über einen [Piper](https://github.com/rhasspy/wyoming-piper)-Dienst
