@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2 (30.12.2026)
+
+- Behoben: Auswahlen mit Zahlen als Text (z. B. „1“, „2“, „3“) sowie eigene Lüfterstufen und Voreinstellungen von Klimageräten mit Zahlennamen. Der Wert stand als Ganzzahl in der Darstellung einer Text-Variablen; Symcon 10.0 lehnt sie dann ab („Der Parameter OPTIONS.Value hat einen falschen Typ“). Vorhandene Variablen werden beim nächsten Verbinden berichtigt.
+- Prüfstand: Der Wert jeder Auswahlmöglichkeit muss zum Variablentyp passen. Die Darstellungsarten des Moduls sind auf Symcon 10.0 mit Testvariablen geprüft.
+
 ## 0.9.1 (19.12.2026)
 
 - Meldet das Gerät bei eingeschaltetem Sprachassistenten keine Aktivierungswörter (meist, weil Home Assistant ihn schon belegt), steht jetzt eine Warnung im Meldungsfenster – einmal, bis das Gerät wieder Wörter meldet. Bisher stand der Hinweis nur im Panel „Sprachassistent“.

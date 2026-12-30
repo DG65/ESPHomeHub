@@ -219,7 +219,7 @@ final class ESPHomeHubEntitaeten
                 return [$v('', $name, VARIABLETYPE_FLOAT, ['PRESENTATION' => VARIABLE_PRESENTATION_SLIDER, 'MIN' => (float)$e['min'], 'MAX' => (float)$e['max'],
                     'STEP_SIZE' => (float)($e['schritt'] ?: 1), 'DIGITS' => self::stellen((float)$e['schritt'])] + ($einheit !== '' ? ['SUFFIX' => $einheit] : []), true)];
             case 'select':
-                return [$v('', $name, VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'OPTIONS' => self::aufzaehlung(array_combine($e['optionen'], $e['optionen']) ?: [])], true)];
+                return [$v('', $name, VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'OPTIONS' => self::aufzaehlung(array_combine($e['optionen'], $e['optionen']) ?: [], true)], true)];
             case 'text':
                 return [$v('', $name, VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_INPUT], true)];
             case 'light':
@@ -282,7 +282,7 @@ final class ESPHomeHubEntitaeten
                 }
                 $luefter = self::modusTexte($e['luefter'] ?? [], self::LUEFTER_TEXT, $e['luefterEigen'] ?? []);
                 if ($luefter !== []) {
-                    $out[] = $v('l', $name . ' ' . ESPHomeHubText::t('Fan'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'OPTIONS' => self::aufzaehlung($luefter)], true);
+                    $out[] = $v('l', $name . ' ' . ESPHomeHubText::t('Fan'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'OPTIONS' => self::aufzaehlung($luefter, true)], true);
                 }
                 if (($e['schwenk'] ?? []) !== []) {
                     $schwenk = [];
@@ -293,7 +293,7 @@ final class ESPHomeHubEntitaeten
                 }
                 $preset = self::modusTexte($e['preset'] ?? [], self::PRESET_TEXT, $e['presetEigen'] ?? []);
                 if ($preset !== []) {
-                    $out[] = $v('p', $name . ' ' . ESPHomeHubText::t('Preset'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'OPTIONS' => self::aufzaehlung($preset)], true);
+                    $out[] = $v('p', $name . ' ' . ESPHomeHubText::t('Preset'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'OPTIONS' => self::aufzaehlung($preset, true)], true);
                 }
                 if ($e['feuchteIst'] ?? false) {
                     $out[] = $v('h', $name . ' ' . ESPHomeHubText::t('Current humidity'), VARIABLETYPE_FLOAT, $anzeige(['DIGITS' => 0, 'SUFFIX' => ' %']), false);
@@ -342,12 +342,15 @@ final class ESPHomeHubEntitaeten
         return (string)json_encode($o);
     }
 
-    /** Aufzählungs-OPTIONS: nur Value, Caption, IconActive, IconValue, Color. */
-    private static function aufzaehlung(array $werte): string
+    /**
+     * Aufzählungs-OPTIONS: nur Value, Caption, IconActive, IconValue, Color.
+     * $text = true für String-Variablen: PHP macht aus Schlüsseln wie '1' Ganzzahlen, Symcon lehnt die Darstellung dann ab.
+     */
+    private static function aufzaehlung(array $werte, bool $text = false): string
     {
         $o = [];
-        foreach ($werte as $wert => $text) {
-            $o[] = ['Value' => $wert, 'Caption' => (string)$text, 'IconActive' => false, 'IconValue' => '', 'Color' => -1];
+        foreach ($werte as $wert => $anzeige) {
+            $o[] = ['Value' => $text ? (string)$wert : $wert, 'Caption' => (string)$anzeige, 'IconActive' => false, 'IconValue' => '', 'Color' => -1];
         }
         return (string)json_encode($o);
     }

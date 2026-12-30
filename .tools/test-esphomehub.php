@@ -1196,6 +1196,26 @@ foreach (zustand()['v'] as $ident => $var) {
     }
     pruefe(!isset($var['pres']['DIGITS']) || $art !== VARIABLE_PRESENTATION_VALUE_INPUT, "VALUE_INPUT ohne DIGITS ($ident)");
 }
+// Symcon 9.1/10.0 lehnt OPTIONS ab, deren Value nicht zum Variablentyp passt; PHP macht aus Schlüsseln wie '1' Ganzzahlen.
+$typPasst = function (array $var): bool {
+    foreach (json_decode($var['pres']['OPTIONS'] ?? '[]', true) as $o) {
+        if (!match ($var['typ']) {
+            VARIABLETYPE_BOOLEAN => is_bool($o['Value']), VARIABLETYPE_INTEGER => is_int($o['Value']),
+            VARIABLETYPE_FLOAT => is_float($o['Value']) || is_int($o['Value']), default => is_string($o['Value']),
+        }) {
+            return false;
+        }
+    }
+    return true;
+};
+foreach (zustand()['v'] as $ident => $var) {
+    pruefe($typPasst($var), "OPTIONS $ident: Value passt zum Variablentyp");
+}
+$auswahl = ESPHomeHubEntitaeten::variablen(['typ' => 'select', 'key' => 7, 'name' => 'Stufe', 'optionen' => ['1', '2', '03', 'auto']], 'Gerät')[0];
+pruefe($typPasst($auswahl) && array_column(json_decode($auswahl['pres']['OPTIONS'], true), 'Value') === ['1', '2', '03', 'auto'], 'Auswahl mit Zahlentexten: Value bleibt Text');
+$klima = array_column(ESPHomeHubEntitaeten::variablen(['typ' => 'climate', 'key' => 8, 'name' => 'Klima', 'min' => 16, 'max' => 30, 'schritt' => 1, 'modi' => [0, 2], 'zweiPunkt' => false,
+    'ist' => false, 'aktion' => false, 'luefterEigen' => ['1', '2'], 'presetEigen' => ['5']], 'Gerät'), null, 'ident');
+pruefe($typPasst($klima['e00000008_l']) && $typPasst($klima['e00000008_p']) && $typPasst($klima['e00000008_m']), 'Klima: eigene Stufen mit Zahlennamen bleiben Text, Modus bleibt Ganzzahl');
 $lib = json_decode((string)file_get_contents($ROOT . '/library.json'), true);
 $mod = json_decode((string)file_get_contents($ROOT . '/ESPHomeHubGeraet/module.json'), true);
 $kmod = json_decode((string)file_get_contents($ROOT . '/ESPHomeHubKonfigurator/module.json'), true);
